@@ -2757,6 +2757,16 @@ export default function App() {
     return () => clearTimeout(t);
   }, [account?.id, profile, lifts, prs, routines, history, cardio, xpRaw, onboarded, gyms, lifetimePeak, goals]);
 
+  // Mode hors-ligne : enregistre le service worker dès le démarrage (met l'appli en cache).
+  useEffect(() => { getSW(); }, []);
+  // Retour du réseau : envoie tout de suite ce qui a été fait hors-ligne.
+  useEffect(() => {
+    if (!account?.id) return;
+    const onOnline = async () => { if (!syncReady.current) return; const client = await getSupabase(); if (client) cloudSync.push(client, account.id); };
+    window.addEventListener("online", onOnline);
+    return () => window.removeEventListener("online", onOnline);
+  }, [account?.id]);
+
   // Filet de sécurité : pousse aussi quand l'onglet passe en arrière-plan (capte les mesures)
   useEffect(() => {
     if (!account?.id) return;
