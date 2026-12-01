@@ -19,7 +19,7 @@ async function getSupabase() {
 
 /* ----------------------- SYNCHRO CLOUD (apex_data) -------------------- */
 // Clés localStorage synchronisées (doit rester aligné avec K + apex_measures).
-const SYNC_KEYS = ["apex_profile","apex_lifts","apex_routines","apex_history","apex_prs","apex_xp","apex_cardio","apex_onboarded","apex_measures","apex_exphotos","apex_exvids","apex_gyms","apex_lifetime"];
+const SYNC_KEYS = ["apex_profile","apex_lifts","apex_routines","apex_history","apex_prs","apex_xp","apex_cardio","apex_onboarded","apex_measures","apex_exphotos","apex_exvids","apex_gyms","apex_lifetime","apex_goals"];
 
 const LOCAL_TS_KEY = "apex_updated_at"; // horodatage (ms) de la dernière modif locale
 
@@ -97,7 +97,7 @@ function mergeBundles(localB, cloudB, cloudNewer) {
   const out = {};
   for (const k of SYNC_KEYS) {
     const lv = localB[k], cv = cloudB[k];
-    if (k === "apex_routines" || k === "apex_history" || k === "apex_cardio" || k === "apex_measures" || k === "apex_gyms") {
+    if (k === "apex_routines" || k === "apex_history" || k === "apex_cardio" || k === "apex_measures" || k === "apex_gyms" || k === "apex_goals") {
       out[k] = unionBy(lv, cv, cloudNewer);
     } else if (k === "apex_lifts" || k === "apex_prs" || k === "apex_xp" || k === "apex_exphotos" || k === "apex_exvids") {
       out[k] = mergeObj(lv, cv);
@@ -273,7 +273,7 @@ const EXERCISES = [
     muscles: { pecs: 0.9, epaules: 0.1 }, yt: yt("écarté haltères pectoraux"),
     aliases: ["chest fly", "dumbbell fly", "cable fly", "pec deck", "écarté", "ecarte", "iso-lateral chest press", "butterfly (pec deck)", "écarté poulie un bras", "écartés poulie", "écartés poulie basse"],
     tips: ["Léger fléchi du coude fixe.", "Sens l'étirement, contracte en fermant."] },
-  { key: "pushup", name: "Pompes", icon: "⊟", primary: "pecs", eliteRatio: 1.44, bw: true,
+  { key: "pushup", name: "Pompes", icon: "⊟", primary: "pecs", eliteRatio: 3.0, bw: true,
     muscles: { pecs: 0.55, triceps: 0.3, epaules: 0.15 }, yt: yt("pompes"),
     aliases: ["push up", "push ups", "pompes"],
     tips: ["Corps gainé, ligne droite.", "Poitrine près du sol."] },
@@ -287,11 +287,11 @@ const EXERCISES = [
     muscles: { ischios: 0.5, fessiers: 0.35, dos: 0.15 }, yt: yt("soulevé de terre roumain RDL"),
     aliases: ["romanian deadlift", "rdl", "romanian deadlift (barbell)", "soulevé de terre jambes tendues", "soulevé de terre roumain (barre)"],
     tips: ["Jambes quasi tendues.", "Hanches vers l'arrière, dos plat."] },
-  { key: "pullup", name: "Tractions", icon: "⊓", primary: "dos", eliteRatio: 1.15, bw: true,
+  { key: "pullup", name: "Tractions", icon: "⊓", primary: "dos", eliteRatio: 1.0, bw: true,
     muscles: { dos: 0.6, biceps: 0.3, epaules: 0.1 }, yt: yt("tractions pull up"),
     aliases: ["pull up", "pull ups", "pull up (weighted)", "tractions", "tractions"],
     tips: ["Bras tendus au départ, menton au-dessus.", "Coudes vers le bas, omoplates serrées."] },
-  { key: "chinup", name: "Tractions supination", icon: "⊓", primary: "dos", eliteRatio: 1.21, bw: true,
+  { key: "chinup", name: "Tractions supination", icon: "⊓", primary: "dos", eliteRatio: 1.05, bw: true,
     muscles: { dos: 0.5, biceps: 0.4, epaules: 0.1 }, yt: yt("tractions supination chin up"),
     aliases: ["chin up", "chin ups"],
     tips: ["Paumes vers toi.", "Plus de biceps."] },
@@ -357,7 +357,7 @@ const EXERCISES = [
     tips: ["Bras calés sur le pupitre.", "Isole le pic."] },
 
   // ---- TRICEPS ----
-  { key: "dips", name: "Dips", icon: "⊔", primary: "triceps", eliteRatio: 0.98, bw: true,
+  { key: "dips", name: "Dips", icon: "⊔", primary: "triceps", eliteRatio: 1.2, bw: true,
     muscles: { triceps: 0.5, pecs: 0.35, epaules: 0.15 }, yt: yt("dips triceps"),
     aliases: ["dip", "dips", "triceps dip", "dips (weighted)", "chest dip", "dips triceps"],
     tips: ["Buste droit = triceps.", "Descends à ~90° au coude."] },
@@ -429,7 +429,7 @@ const EXERCISES = [
     muscles: { abdos: 0.9, epaules: 0.1 }, yt: yt("gainage planche plank"),
     aliases: ["plank", "planche", "gainage"],
     tips: ["Corps aligné, fessiers serrés.", "Rentre le nombril."] },
-  { key: "legraise", name: "Relevés de jambes", icon: "◳", primary: "abdos", eliteRatio: 0.8, bw: true,
+  { key: "legraise", name: "Relevés de jambes", icon: "◳", primary: "abdos", eliteRatio: 1.33, bw: true,
     muscles: { abdos: 0.95, quads: 0.05 }, yt: yt("relevés de jambes suspendu"),
     aliases: ["hanging leg raise", "leg raise", "captain's chair leg raise", "hanging knee raise"],
     tips: ["Suspendu, monte sans balancer.", "Enroule le bassin."] },
@@ -515,6 +515,23 @@ const EXERCISES = [
     muscles: { epaules: 1.0 }, yt: yt("Élévation Frontale (Poulie)"), aliases: ["élévation frontale (poulie)"],
     tips: ["Exercice importé — ajuste la charge et progresse régulièrement."] },
 ];
+/* CALIBRAGE des exos au poids du corps.
+   eliteRatio = lest (en × poids du corps) qu'il faut pour le rang Mythique (sommet).
+   Les reps au poids du corps sont converties en lest équivalent (Epley : lest ≈ PDC × reps / 30),
+   donc Mythique ≈ 30 × eliteRatio reps au poids du corps.
+   Ex. tractions 1.0 → 30 tractions strictes OU +100 % du poids de corps en lest pour 1 rep. */
+const BW_ELITE = {
+  abdos: 2.5,     // ~75 reps (crunchs, relevés au sol…)
+  pecs: 3.0,      // ~90 pompes
+  triceps: 1.2,   // ~36 dips
+  dos: 1.0,       // ~30 tractions
+  biceps: 1.0,
+  epaules: 0.7,   // ~21 pompes en équilibre
+  quads: 4.0,     // ~120 squats au PDC
+  ischios: 2.5,
+  fessiers: 3.0,
+  mollets: 4.0,
+};
 /* Base étendue d'exercices (domaine public, free-exercise-db, 873 exos). */
 const EXTRA_DB = [
 ["db_3_4_sit_up","3/4 Sit-Up","abdos",0.69,0,1,{abdos:1.0},"body only"],
@@ -1398,6 +1415,9 @@ const EXTRA_DB = [
   const existingNames = new Set(EXERCISES.map((e) => e.name.toLowerCase()));
   EXTRA_DB.forEach(([key, name, primary, eliteRatio, ph, bw, muscles, equipment]) => {
     if (existingKeys.has(key) || existingNames.has(name.toLowerCase())) return;
+    // Exos au poids du corps : le ratio de la base étendue est pensé pour des charges ;
+    // on le remplace par un barème "reps au poids du corps" par muscle (voir BW_ELITE).
+    if (bw) eliteRatio = BW_ELITE[primary] || eliteRatio;
     EXERCISES.push({
       key, name, icon: "●", primary, eliteRatio, bw: !!bw, perHand: !!ph,
       muscles, equipment, extra: true,
@@ -1844,6 +1864,47 @@ function rankProgress(score) {
   const pct = top ? 1 : Math.max(0, Math.min(1, s / RANK_STEP - idx));
   return { ...cur, within: pct, pct, label: `${cur.tier.label} ${cur.sub}`, nextLabel: top ? null : `${nx.tier.label} ${nx.sub}`, nextTier: nx.tier, top };
 }
+/* Barème : ce qu'il faut pour ENTRER dans chaque rang (palier 1) sur un exo, à un poids de corps donné.
+   Sert de vérificateur de calibrage (Profil › Rangs › Barème). */
+function rankTable(ex, bw) {
+  return TIERS.map((t, i) => {
+    const score = i / TIERS.length + 1e-6;
+    if (i === 0) return { tier: t, text: "Dès la 1re perf" };
+    if (ex.isTime) return { tier: t, text: `${Math.ceil(score * ex.eliteSeconds)} s` };
+    if (!bw) return { tier: t, text: "—" };
+    if (ex.bw) {
+      const lest = score * ex.eliteRatio * bw;
+      const reps = Math.ceil(30 * score * ex.eliteRatio);
+      return { tier: t, text: `${reps} reps au PDC`, alt: `ou PDC + ${Math.ceil(lest)} kg × 1` };
+    }
+    const kg = Math.ceil(score * ex.eliteRatio * bw * 2) / 2;
+    return { tier: t, text: `${kg} kg${ex.perHand ? "/main" : ""} × 1`, alt: `ou ${Math.ceil(kg / (1 + 8 / 30) * 2) / 2} kg × 8` };
+  });
+}
+function RankScale({ bw }) {
+  const main = useMemo(() => EXERCISES.filter((e) => !e.extra && !String(e.key).startsWith("fr_")), []);
+  const [key, setKey] = useState("bench");
+  const ex = EX_BY_KEY[key] || main[0];
+  return (
+    <section style={S.card}>
+      <div style={S.cardTitle}>📏 Barème des rangs</div>
+      <div style={{ fontSize: 12.5, opacity: 0.65, marginTop: 2 }}>Ce qu'il faut pour entrer dans chaque rang{bw ? ` à ${bw} kg de poids de corps` : ""}.</div>
+      <select value={key} onChange={(e) => setKey(e.target.value)} style={{ ...S.input, marginTop: 10 }}>
+        {main.map((e) => <option key={e.key} value={e.key}>{e.name}{e.bw ? " (PDC)" : ""}</option>)}
+      </select>
+      <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 6, marginTop: 10 }}>
+        {rankTable(ex, bw).map((row, i) => (
+          <div key={i} style={{ display: "flex", alignItems: "center", gap: 10, padding: "6px 8px", borderRadius: 10, background: "var(--inner,#10151d)" }}>
+            <RankBadge score={(i + 0.5) / TIERS.length} size={26} clickable={false} />
+            <span style={{ fontWeight: 800, color: row.tier.glow, width: 74, flexShrink: 0, fontSize: 13 }}>{row.tier.label}</span>
+            <span style={{ flex: 1, minWidth: 0, fontSize: 13 }}><b>{row.text}</b>{row.alt && <span style={{ opacity: 0.6 }}> · {row.alt}</span>}</span>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+if (typeof window !== "undefined") window.__apexRankTable = (key, bw) => rankTable(EX_BY_KEY[key], bw).map((r) => `${r.tier.label}: ${r.text}${r.alt ? " (" + r.alt + ")" : ""}`);
 /* Texte concret du requis pour passer au palier suivant sur un exo :
    ex. « 20 kg × 1 rep (ou 16 kg × 8) ». */
 function rankRequirement(ex, best1RM, bw) {
@@ -1905,7 +1966,7 @@ const store = {
   get(k, fb) { try { const v = window.localStorage.getItem(k); return v ? JSON.parse(v) : (mem[k] ?? fb); } catch { return mem[k] ?? fb; } },
   set(k, val) { mem[k] = val; try { window.localStorage.setItem(k, JSON.stringify(val)); } catch {} },
 };
-const K = { profile: "apex_profile", lifts: "apex_lifts", routines: "apex_routines", history: "apex_history", prs: "apex_prs", xp: "apex_xp", cardio: "apex_cardio", onboarded: "apex_onboarded", exphotos: "apex_exphotos", exvids: "apex_exvids", gyms: "apex_gyms", lifetime: "apex_lifetime" };
+const K = { profile: "apex_profile", lifts: "apex_lifts", routines: "apex_routines", history: "apex_history", prs: "apex_prs", xp: "apex_xp", cardio: "apex_cardio", onboarded: "apex_onboarded", exphotos: "apex_exphotos", exvids: "apex_exvids", gyms: "apex_gyms", lifetime: "apex_lifetime", goals: "apex_goals" };
 
 /* ----------------------------- UI BITS -------------------------------- */
 function hexPoints(cx, cy, r) {
@@ -2597,6 +2658,9 @@ export default function App() {
   // Pic d'XP cumulée (le niveau ne redescend jamais)
   const [lifetimePeak, setLifetimePeak] = useState(() => Number(store.get(K.lifetime, 0)) || 0);
   const [pendingStart, setPendingStart] = useState(null); // routine en attente du choix de salle
+  // Objectifs datés : [{ id, exKey, weight, reps, deadline, startPerf, createdAt }]
+  const [goals, setGoals] = useState(() => store.get(K.goals, []));
+  useEffect(() => store.set(K.goals, goals), [goals]);
   const [focusSessionId, setFocusSessionId] = useState(null);
   const goToSession = (id) => { setExoDetail(null); setFocusSessionId(id); setJournalSub("historique"); setTab("journal"); };
   const goTo = (t, sub) => { setTab(t); if (sub) ({ seances: setSeancesSub, exos: setExosSub, journal: setJournalSub, profil: setProfilSub })[t]?.(sub); try { window.scrollTo({ top: 0 }); } catch {} };
@@ -2691,7 +2755,7 @@ export default function App() {
       if (client) cloudSync.push(client, account.id);
     }, 1200);
     return () => clearTimeout(t);
-  }, [account?.id, profile, lifts, prs, routines, history, cardio, xpRaw, onboarded, gyms, lifetimePeak]);
+  }, [account?.id, profile, lifts, prs, routines, history, cardio, xpRaw, onboarded, gyms, lifetimePeak, goals]);
 
   // Filet de sécurité : pousse aussi quand l'onglet passe en arrière-plan (capte les mesures)
   useEffect(() => {
@@ -2725,6 +2789,9 @@ export default function App() {
   // Séances suspectes (durée > 3 h, perf inhabituelle) : { [id]: [...] }
   const anomalies = useMemo(() => computeAllAnomalies(history, bw), [history, bw]);
   const anomalyCount = Object.keys(anomalies).length;
+  const stagnation = useMemo(() => computeStagnation(history, bw), [history, bw]);
+  const addGoal = (g) => setGoals((p) => [...p.filter((x) => x.exKey !== g.exKey), { id: uid(), createdAt: Date.now(), startPerf: lifts[g.exKey]?.best1RM || 0, ...g }]);
+  const removeGoal = (id) => setGoals((p) => p.filter((x) => x.id !== id));
   const confirmAnomaly = (id) => setHistory((p) => p.map((s) => s.id === id ? { ...s, anomalyOk: true } : s));
   const [pendingAnomaly, setPendingAnomaly] = useState(null); // { session, issues } en fin de séance
   // Migration douce : les séries au poids du corps comptent désormais dans les 1RM.
@@ -2873,7 +2940,7 @@ export default function App() {
         exercises: session.exercises.map((se) => {
           const old = (r.exercises || []).find((e) => e.key === se.key);
           const lastReps = [...se.sets].reverse().find((s) => s.reps)?.reps;
-          return { key: se.key, sets: se.sets.length, targetReps: Number(lastReps) || old?.targetReps || 8, rest: se.rest || old?.rest || 90 };
+          return { key: se.key, sets: se.sets.length, targetReps: Number(lastReps) || old?.targetReps || 8, rest: se.rest || old?.rest || 90, ...(se.ss ? { ss: se.ss } : {}) };
         }),
       }));
       flash("Routine mise à jour ✓");
@@ -3001,7 +3068,7 @@ export default function App() {
       <main style={S.main}>
         {tab === "accueil" && <Home profile={profile} overall={overall} muscleScores={muscleScores} levelInfo={levelInfo} totalXp={totalXp} xpNow={xpNow}
           history={history} prs={prs} lifts={lifts} bw={bw} loggedCount={loggedCount} routines={routines}
-          onStart={(r) => setPendingStart(r)} goTo={goTo} anomalies={anomalies} onGoToSession={goToSession} />}
+          onStart={(r) => setPendingStart(r)} goTo={goTo} anomalies={anomalies} onGoToSession={goToSession} goals={goals} onOpenExo={setExoDetail} />}
         {tab === "seances" && (editingRoutine
           ? <RoutineEditor routine={editingRoutine} onSave={saveRoutine} onCancel={() => setEditingRoutine(null)} exPhotos={exPhotos} onSetPhoto={setExPhoto} />
           : <SeancesHub sub={seancesSub} setSub={setSeancesSub} routines={routines} history={history} onImportYt={importRoutine}
@@ -3012,7 +3079,7 @@ export default function App() {
           exoProps={{ lifts, prs, bw, exoCount, exPhotos, onSetPhoto: setExPhoto }}
           bestProps={{ lifts, bw, muscleScores, exStats, history }} />}
         {tab === "journal" && <Journal sub={journalSub} setSub={setJournalSub} history={history} cardio={cardio} bw={bw} profile={profile}
-          lifts={lifts} prs={prs} gyms={gyms} anomalies={anomalies} onGoToSession={goToSession} flash={flash}
+          lifts={lifts} prs={prs} gyms={gyms} anomalies={anomalies} onGoToSession={goToSession} flash={flash} stagnation={stagnation} onOpenExo={setExoDetail}
           focusSessionId={focusSessionId} onFocusHandled={() => setFocusSessionId(null)}
           dataTabProps={{ onClearHistory: () => setHistory([]), onDeleteSession: deleteSession, onUpdateSession: updateSession, onAnomalyOk: confirmAnomaly }} />}
         {tab === "profil" && <ProfilHub sub={profilSub} setSub={setProfilSub} profile={profile} setProfile={setProfile}
@@ -3025,6 +3092,7 @@ export default function App() {
       <BottomNav tab={tab} setTab={setTab} alerts={anomalyCount} />
 
       {exoDetail && <ExoDetail exKey={exoDetail} history={history} lifts={lifts} prs={prs} bw={bw} exStats={exStats} anomalies={anomalies}
+        goals={goals} onAddGoal={addGoal} onRemoveGoal={removeGoal} stagnation={stagnation}
         setBestLift={setBestLift} setPR={setPR} progressionFor={progressionFor} weightHistoryFor={weightHistoryFor}
         exPhotos={exPhotos} onSetPhoto={setExPhoto} onGoToSession={goToSession} onClose={() => setExoDetail(null)} flash={flash} />}
       {pendingAnomaly && <AnomalyModal session={pendingAnomaly.session} issues={pendingAnomaly.issues} history={history}
@@ -3037,7 +3105,7 @@ export default function App() {
           setLiveOpen(true); setPendingStart(null);
         }}
         onAdd={(name) => addGym(name)} />}
-      {live && liveOpen && <SessionLogger session={live} onChange={(patch) => setLive((c) => c ? { ...c, ...patch } : c)} lastSessionSets={lastSessionSets} prs={prs} muscleScores={muscleScores} gyms={gyms} onAddGym={addGym} exPhotos={exPhotos} onSetPhoto={setExPhoto} exVids={exVids} onSetVid={setExVid} onFinish={completeSession} onCancel={() => { setLive(null); setLiveOpen(false); }} onMinimize={() => setLiveOpen(false)} />}
+      {live && liveOpen && <SessionLogger session={live} onChange={(patch) => setLive((c) => c ? { ...c, ...patch } : c)} lastSessionSets={lastSessionSets} prs={prs} muscleScores={muscleScores} stagnation={stagnation} gyms={gyms} onAddGym={addGym} exPhotos={exPhotos} onSetPhoto={setExPhoto} exVids={exVids} onSetVid={setExVid} onFinish={completeSession} onCancel={() => { setLive(null); setLiveOpen(false); }} onMinimize={() => setLiveOpen(false)} />}
       {pendingFinish && <RoutineUpdateModal pending={pendingFinish} onKeep={() => finalizeSession(pendingFinish.session, false)} onUpdate={() => finalizeSession(pendingFinish.session, true)} />}
       {rankView && (
         <RankDetailModal
@@ -4110,6 +4178,180 @@ function StreakBadges({ history, levelInfo, prs, lifts, bw }) {
 }
 
 
+/* ================== PROGRESSION AUTOMATIQUE (double progression) ===================
+   Les séries sont pré-remplies avec la dernière séance. Si TOUTES les séries de travail
+   ont atteint les reps visées, la charge monte d'un cran ; sinon on garde la charge et
+   on vise une rep de plus. */
+const BARBELL_KEYS = new Set(["bench", "incline", "deadlift", "rdl", "row", "ohp", "shrug", "curl", "skullcrusher", "squat", "frontsquat", "hipthrust", "gluteridge"]);
+function isBarbell(ex) {
+  if (!ex || ex.bw || ex.perHand || ex.isTime) return false;
+  if (BARBELL_KEYS.has(ex.key)) return true;
+  const txt = `${ex.name} ${ex.equipment || ""} ${(ex.aliases || []).join(" ")}`.toLowerCase();
+  return /\bbarre\b|barbell|\(barre\)/.test(txt) && !/poulie|machine|cable|haltère|dumbbell/.test(txt);
+}
+function loadIncrement(ex, w) {
+  if (ex.perHand) return w < 10 ? 1 : 2;
+  if (w > 0 && w < 10) return 1;
+  return 2.5;
+}
+const roundLoad = (v) => Math.round(v * 4) / 4;
+function progressionPlan(ex, lastSets, targetReps, nSets) {
+  if (!ex || !lastSets?.length) return null;
+  const valid = lastSets.filter((s) => setValid(ex, s));
+  if (!valid.length) return null;
+  const pick = (i) => valid[Math.min(i, valid.length - 1)];
+  if (ex.isTime) return { sets: Array.from({ length: nSets }, (_, i) => ({ secs: String(pick(i).secs || ""), done: false, pre: true })), bumped: false, msg: "Pré-rempli avec ta dernière séance" };
+  const tgt = Number(targetReps) || 0;
+  const pd = isPD(ex, valid[0]);
+  const work = Math.max(...valid.map((s) => Number(s.weight) || 0));
+  const workSets = valid.filter((s) => (Number(s.weight) || 0) === work);
+  const allHit = tgt > 0 && workSets.length >= Math.min(2, nSets) && workSets.every((s) => Number(s.reps) >= tgt);
+  const inc = loadIncrement(ex, work);
+  let kind = null;
+  const sets = Array.from({ length: nSets }, (_, i) => {
+    const src = pick(i); let w = Number(src.weight) || 0, r = Number(src.reps) || 0;
+    if (allHit && w === work) {
+      if (pd && work === 0) { r = r + 1; kind = "rep"; }        // poids du corps seul : +1 rep
+      else { w = roundLoad(work + inc); r = tgt; kind = "load"; } // sinon : +1 cran de charge
+    }
+    return { weight: w ? String(w) : "", reps: r ? String(r) : (tgt ? String(tgt) : ""), done: false, pre: true, ...(pd && !ex.bw ? { pd: true } : {}) };
+  });
+  const msg = kind === "load" ? `⬆ +${fmtKg(inc)} kg : toutes tes reps (${tgt}) réussies la dernière fois`
+    : kind === "rep" ? `⬆ +1 rep : toutes tes reps réussies la dernière fois`
+    : tgt ? `Même charge, vise ${tgt} reps sur chaque série pour monter ensuite` : "Pré-rempli avec ta dernière séance";
+  return { sets, bumped: !!kind, msg };
+}
+/* Disques à mettre de chaque côté de la barre. */
+const PLATES = [25, 20, 15, 10, 5, 2.5, 1.25];
+function platesFor(total, bar = 20) {
+  let side = (Number(total) - bar) / 2;
+  if (!(side > 0)) return { ok: Number(total) === bar, plates: [], rest: 0 };
+  const out = [];
+  for (const p of PLATES) { while (side >= p - 1e-9) { out.push(p); side -= p; } }
+  return { ok: side < 0.01, plates: out, rest: Math.round(side * 100) / 100 };
+}
+const fmtKg = (v) => String(v).replace(".", ",");
+// couleurs officielles des disques (kg)
+const PLATE_STYLE = { 25: { background: "#dc2626" }, 20: { background: "#2563eb" }, 15: { background: "#eab308", color: "#1c1917" }, 10: { background: "#16a34a" }, 5: { background: "#f8fafc", color: "#1c1917", border: "1px solid #cbd5e1" }, 2.5: { background: "#1f2937" }, 1.25: { background: "#9ca3af" } };
+
+/* =========================== MINUTEUR DE REPOS ===============================
+   Le repos est basé sur une HEURE DE FIN (fiable même si l'écran se verrouille).
+   Une notification est programmée via le service worker (/sw.js) : elle s'affiche
+   à la fin du repos si l'appli n'est pas au premier plan. */
+let _swReg = null;
+async function getSW() {
+  if (_swReg) return _swReg;
+  try { if ("serviceWorker" in navigator) { _swReg = await navigator.serviceWorker.register("/sw.js"); return _swReg; } } catch {}
+  return null;
+}
+async function askNotifPermission() {
+  try {
+    if (!("Notification" in window) || Notification.permission !== "default") return;
+    if (localStorage.getItem("apex_notif_asked")) return;
+    localStorage.setItem("apex_notif_asked", "1");
+    await Notification.requestPermission();
+  } catch {}
+}
+async function scheduleRestNotif(endTs, body) {
+  try {
+    const reg = await getSW(); const ms = Math.max(0, endTs - Date.now());
+    const target = reg?.active || navigator.serviceWorker?.controller;
+    if (target) target.postMessage({ type: "rest", ms, token: endTs, body });
+  } catch {}
+}
+async function cancelRestNotif() {
+  try { const reg = await getSW(); (reg?.active || navigator.serviceWorker?.controller)?.postMessage({ type: "cancel" }); } catch {}
+}
+
+/* ============================ STAGNATION =====================================
+   Un exo stagne s'il a été fait au moins 3 fois sur les 5 dernières semaines sans
+   battre le record d'avant, et que le dernier record date d'au moins 4 semaines. */
+const STAG_WINDOW = 35 * 864e5;
+function similarExercises(ex, n = 2) {
+  const sim = (a, b) => Object.keys({ ...a.muscles, ...b.muscles }).reduce((acc, k) => acc + Math.min(a.muscles[k] || 0, b.muscles[k] || 0), 0);
+  return EXERCISES.filter((e) => e.key !== ex.key && e.primary === ex.primary && !e.isTime && !!e.bw === !!ex.bw && !e.extra && !String(e.key).startsWith("fr_"))
+    .map((e) => ({ e, s: sim(ex, e) })).sort((a, b) => b.s - a.s).slice(0, n).map((x) => x.e);
+}
+function computeStagnation(history, bw, now = Date.now()) {
+  const pts = {};
+  [...history].sort((a, b) => +new Date(a.date) - +new Date(b.date)).forEach((s) => (s.exercises || []).forEach((se) => {
+    const ex = EX_BY_KEY[se.key]; if (!ex) return; const v = bestPerfOf(ex, se.sets, bw); if (v > 0) (pts[se.key] = pts[se.key] || []).push({ t: +new Date(s.date), v });
+  }));
+  const out = {};
+  Object.entries(pts).forEach(([key, arr]) => {
+    const recent = arr.filter((p) => now - p.t <= STAG_WINDOW), older = arr.filter((p) => now - p.t > STAG_WINDOW);
+    if (recent.length < 3 || older.length < 2) return;
+    const bestOld = Math.max(...older.map((p) => p.v)), bestRecent = Math.max(...recent.map((p) => p.v));
+    if (bestRecent > bestOld * 1.005) return;
+    let lastPR = arr[0]; let best = 0; arr.forEach((p) => { if (p.v > best) { best = p.v; lastPR = p; } });
+    const weeks = Math.floor((now - lastPR.t) / (7 * 864e5));
+    if (weeks < 4) return;
+    const ex = EX_BY_KEY[key];
+    out[key] = { weeks, best, variants: similarExercises(ex).map((e) => e.name), deload: ex.isTime || ex.bw ? null : (() => { const raw = (best / (1 + 8 / 30)) * 0.9; const step = loadIncrement(ex, raw); return Math.max(step, Math.round(raw / step) * step); })() };
+  });
+  return out;
+}
+
+/* ============================ OBJECTIFS ======================================
+   { id, exKey, weight, reps, deadline, startPerf, createdAt } : la cible est convertie
+   en 1RM estimé (setPerf) pour être comparée à ta progression. Date estimée = tendance
+   linéaire de ton 1RM sur les 90 derniers jours. */
+function goalStatus(goal, history, lifts, bw) {
+  const ex = EX_BY_KEY[goal.exKey]; if (!ex) return null;
+  const target = ex.isTime ? Number(goal.weight) : setPerf(ex, { weight: goal.weight, reps: goal.reps || 1, pd: ex.bw }, bw);
+  const current = lifts[goal.exKey]?.best1RM || 0;
+  const start = Math.min(goal.startPerf || 0, current);
+  // Atteint = une VRAIE série a atteint la charge × reps visées (pas seulement le 1RM estimé).
+  const gw = Number(goal.weight) || 0, gr = Number(goal.reps) || 1, created = goal.createdAt || 0;
+  const hit = history.find((s) => (s.exercises || []).some((se) => se.key === goal.exKey && se.sets.some((st) => setValid(ex, st) &&
+    (ex.isTime ? Number(st.secs) >= gw : (Number(st.weight) || 0) >= gw && Number(st.reps) >= gr))));
+  const done = !!hit;
+  let pct = target > start ? Math.max(0, Math.min(1, (current - start) / (target - start))) : (current >= target ? 1 : 0);
+  if (!done) pct = Math.min(pct, 0.99);
+  const readyToTry = !done && current >= target && target > 0;
+  // tendance (moindres carrés) sur 90 jours
+  const since = Date.now() - 90 * 864e5; const pts = [];
+  history.forEach((s) => { const t = +new Date(s.date); if (t < since) return; const se = s.exercises?.find((e) => e.key === goal.exKey); if (se) { const v = bestPerfOf(ex, se.sets, bw); if (v > 0) pts.push([t / 864e5, v]); } });
+  let eta = null, slope = 0;
+  if (!done && !readyToTry && pts.length >= 3) {
+    const n = pts.length, mx = pts.reduce((a, p) => a + p[0], 0) / n, my = pts.reduce((a, p) => a + p[1], 0) / n;
+    const num = pts.reduce((a, p) => a + (p[0] - mx) * (p[1] - my), 0), den = pts.reduce((a, p) => a + (p[0] - mx) ** 2, 0);
+    slope = den ? num / den : 0; // unités / jour
+    if (slope > 0) eta = Date.now() + ((target - current) / slope) * 864e5;
+  }
+  const deadline = goal.deadline ? +new Date(goal.deadline) : null;
+  const onTrack = done || (eta && deadline ? eta <= deadline : null);
+  return { ex, target, current, pct, done, readyToTry, hitDate: hit?.date, eta, slope, deadline, onTrack, points: pts.length };
+}
+
+/* ============================ BILAN ==========================================
+   Résumé d'une période (7 ou 30 jours) comparé à la période précédente. */
+function periodReport(history, bw, days, now = Date.now()) {
+  const span = days * 864e5;
+  const inP = (s, a, b) => { const t = +new Date(s.date); return t > a && t <= b; };
+  const cur = history.filter((s) => inP(s, now - span, now)), prev = history.filter((s) => inP(s, now - 2 * span, now - span));
+  const stats = (list) => {
+    let sets = 0, vol = 0, dur = 0; const perMuscle = {};
+    list.forEach((s) => { dur += s.durationSec || 0; (s.exercises || []).forEach((se) => { const ex = EX_BY_KEY[se.key]; if (!ex) return;
+      se.sets.forEach((st) => { if (!setValid(ex, st)) return; sets++; const load = isPD(ex, st) ? (bw || 0) + (Number(st.weight) || 0) : Number(st.weight) || 0; vol += load * (Number(st.reps) || 0);
+        Object.entries(ex.muscles).forEach(([m, w]) => { perMuscle[m] = (perMuscle[m] || 0) + w; }); }); }); });
+    return { sessions: list.length, sets, vol: Math.round(vol), dur, perMuscle };
+  };
+  // records battus pendant la période
+  const best = {}; const records = [];
+  [...history].sort((a, b) => +new Date(a.date) - +new Date(b.date)).forEach((s) => (s.exercises || []).forEach((se) => {
+    const ex = EX_BY_KEY[se.key]; if (!ex) return; const v = bestPerfOf(ex, se.sets, bw); if (!v) return;
+    if (best[se.key] && v > best[se.key] && inP(s, now - span, now)) records.push({ exKey: se.key, v, prev: best[se.key], date: s.date, id: s.id });
+    best[se.key] = Math.max(best[se.key] || 0, v);
+  }));
+  // muscles négligés : déjà travaillés mais pas depuis 10 jours
+  const lastByMuscle = {};
+  history.forEach((s) => (s.exercises || []).forEach((se) => { const ex = EX_BY_KEY[se.key]; if (!ex) return; Object.entries(ex.muscles).forEach(([m, w]) => { if (w >= 0.15) lastByMuscle[m] = Math.max(lastByMuscle[m] || 0, +new Date(s.date)); }); }));
+  const neglected = MUSCLES.filter((m) => lastByMuscle[m.key] && now - lastByMuscle[m.key] > 10 * 864e5).map((m) => ({ ...m, days: Math.floor((now - lastByMuscle[m.key]) / 864e5) }))
+    .concat(MUSCLES.filter((m) => !lastByMuscle[m.key] && history.length >= 3).map((m) => ({ ...m, days: null })));
+  return { cur: stats(cur), prev: stats(prev), records, neglected };
+}
+
 /* ========================== ANOMALIES =================================
    Détecte les saisies probablement erronées (erreur humaine) :
    - séance de plus de 3 h (chrono oublié) ;
@@ -4327,7 +4569,7 @@ function BottomNav({ tab, setTab, alerts }) {
 }
 
 /* ------------------------------ ACCUEIL ------------------------------ */
-function Home({ profile, overall, muscleScores, levelInfo, totalXp, xpNow, history, prs, lifts, bw, loggedCount, routines, onStart, goTo, anomalies, onGoToSession }) {
+function Home({ profile, overall, muscleScores, levelInfo, totalXp, xpNow, history, prs, lifts, bw, loggedCount, routines, onStart, goTo, anomalies, onGoToSession, goals = [], onOpenExo }) {
   const rk = rankProgress(overall);
   const lastByRoutine = {}; history.forEach((s) => { if (s.routineId && !lastByRoutine[s.routineId]) lastByRoutine[s.routineId] = s.date; });
   const quick = [...routines].sort((a, b) => +new Date(lastByRoutine[b.id] || 0) - +new Date(lastByRoutine[a.id] || 0)).slice(0, 3);
@@ -4407,6 +4649,18 @@ function Home({ profile, overall, muscleScores, levelInfo, totalXp, xpNow, histo
         </div>
       </section>
 
+      <section style={S.card}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+          <div style={S.cardTitle}>🎯 Mes objectifs</div>
+          <button style={S.linkBtn} onClick={() => goTo("exos", "catalogue")}>＋ Ajouter</button>
+        </div>
+        {goals.length === 0 ? <div style={{ fontSize: 13, opacity: 0.6 }}>Ouvre un exercice et fixe-toi un objectif daté (ex. 100 kg au développé couché avant juin).</div> : (
+          <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 8 }}>
+            {goals.map((g) => <GoalCard key={g.id} goal={g} status={goalStatus(g, history, lifts, bw)} compact onOpen={() => onOpenExo(g.exKey)} />)}
+          </div>
+        )}
+      </section>
+
       {last && (
         <section style={S.card}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
@@ -4442,11 +4696,140 @@ function Home({ profile, overall, muscleScores, levelInfo, totalXp, xpNow, histo
   );
 }
 
+/* ------------------------------ OBJECTIFS ---------------------------- */
+const fmtDate = (t) => new Date(t).toLocaleDateString("fr-FR", { day: "numeric", month: "short", year: "numeric" });
+function GoalCard({ goal, status, onOpen, onDelete, compact }) {
+  if (!status) return null;
+  const { ex, done, pct, eta, deadline, onTrack, points, readyToTry, hitDate } = status;
+  const color = done ? "#16a34a" : onTrack === false ? "#d97706" : "var(--accent,#e0245e)";
+  const target = ex.isTime ? `${goal.weight} s` : `${ex.bw ? (Number(goal.weight) ? `PDC + ${fmtKg(goal.weight)} kg` : "PDC") : `${fmtKg(goal.weight)} kg`} × ${goal.reps || 1}`;
+  return (
+    <div style={{ ...S.exoInner, cursor: onOpen ? "pointer" : "default" }} onClick={onOpen}>
+      <div style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
+        <div style={{ flex: 1, minWidth: 0, fontWeight: 800, fontSize: 14, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{compact ? `${ex.name} · ` : "🎯 "}{target}</div>
+        <span style={{ fontWeight: 800, color, fontSize: 13 }}>{done ? "Atteint ✓" : `${Math.round(pct * 100)} %`}</span>
+      </div>
+      <div style={S.track}><div style={{ ...S.trackFill, width: `${Math.round(pct * 100)}%`, background: color }} /></div>
+      <div style={{ fontSize: 12, opacity: 0.75, marginTop: 5, lineHeight: 1.4 }}>
+        {done ? <>Bravo, objectif atteint{hitDate ? ` le ${fmtDate(hitDate)}` : ""} ! Fixe-toi le suivant.</> :
+          readyToTry ? <><b>Ton 1RM estimé dépasse déjà la cible</b> : tente-le à ta prochaine séance !</> :
+          eta ? <>À ton rythme : <b>vers le {fmtDate(eta)}</b>{deadline ? (onTrack ? <span style={{ color: "#16a34a", fontWeight: 700 }}> · dans les temps ✓</span> : <span style={{ color: "#d97706", fontWeight: 700 }}> · après ton échéance ({fmtDate(deadline)})</span>) : null}</>
+          : points < 3 ? "Encore quelques séances pour estimer une date." : "Pas de progression ces 90 derniers jours : impossible d'estimer une date."}
+      </div>
+      {onDelete && <button style={{ ...S.linkBtn, paddingLeft: 0, marginTop: 4, fontSize: 12, color: "var(--muted-2,#8a92a0)" }} onClick={(e) => { e.stopPropagation(); if (confirm("Supprimer cet objectif ?")) onDelete(); }}>Supprimer l'objectif</button>}
+    </div>
+  );
+}
+function GoalEditor({ ex, bw, onSave, onCancel }) {
+  const [w, setW] = useState(""); const [r, setR] = useState(ex.isTime ? "" : "1");
+  const d0 = new Date(Date.now() + 90 * 864e5); const p = (n) => String(n).padStart(2, "0");
+  const [date, setDate] = useState(`${d0.getFullYear()}-${p(d0.getMonth() + 1)}-${p(d0.getDate())}`);
+  const ok = ex.isTime ? Number(w) > 0 : (Number(w) > 0 || (ex.bw && Number(r) > 0)) && Number(r) > 0;
+  return (
+    <div style={{ ...S.exoInner, display: "grid", gap: 8 }}>
+      <div style={{ display: "flex", gap: 8 }}>
+        <label style={{ flex: 1, minWidth: 0 }}><span style={S.obLabel}>{ex.isTime ? "Secondes" : ex.bw ? "Lest (kg, 0 = PDC)" : ex.perHand ? "kg / main" : "Charge (kg)"}</span>
+          <input inputMode="decimal" value={w} onChange={(e) => /^\d*[.,]?\d*$/.test(e.target.value) && setW(e.target.value.replace(",", "."))} style={S.input} placeholder={ex.isTime ? "120" : "100"} /></label>
+        {!ex.isTime && <label style={{ width: 90 }}><span style={S.obLabel}>Reps</span>
+          <input inputMode="numeric" value={r} onChange={(e) => /^\d*$/.test(e.target.value) && setR(e.target.value)} style={S.input} /></label>}
+      </div>
+      <label><span style={S.obLabel}>Avant le</span><input type="date" value={date} onChange={(e) => setDate(e.target.value)} style={S.input} /></label>
+      <div style={{ display: "flex", gap: 8 }}>
+        <button style={{ ...S.btnPrimary, flex: 1, opacity: ok ? 1 : 0.45 }} disabled={!ok} onClick={() => onSave({ exKey: ex.key, weight: Number(w) || 0, reps: ex.isTime ? 1 : Number(r) || 1, deadline: date })}>Fixer l'objectif</button>
+        <button style={S.btnGhost} onClick={onCancel}>Annuler</button>
+      </div>
+    </div>
+  );
+}
+
+/* ------------------------------- BILAN ------------------------------- */
+function Report({ history, bw, stagnation, onOpenExo, onGoToSession }) {
+  const [days, setDays] = useState(7);
+  const rep = useMemo(() => periodReport(history, bw, days), [history, bw, days]);
+  const { cur, prev } = rep;
+  const delta = (a, b, unit = "") => { if (!b) return null; const d = a - b; if (!d) return <span style={{ opacity: 0.5 }}> =</span>; return <span style={{ color: d > 0 ? "#16a34a" : "#dc2626", fontWeight: 700 }}> {d > 0 ? "▲" : "▼"}{Math.abs(Math.round(d)).toLocaleString("fr-FR")}{unit}</span>; };
+  const muscles = MUSCLES.map((m) => ({ ...m, v: cur.perMuscle[m.key] || 0, p: prev.perMuscle[m.key] || 0 })).sort((a, b) => b.v - a.v);
+  const maxV = Math.max(1, ...muscles.map((m) => m.v));
+  const stag = Object.entries(stagnation);
+  return (
+    <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 12 }}>
+      <Seg items={[[7, "7 derniers jours"], [30, "30 derniers jours"]]} value={days} onChange={setDays} />
+      <section style={S.card}>
+        <div style={S.statGrid}>
+          <div style={S.statTile}><div style={S.statVal}>{cur.sessions}</div><div style={S.statLbl}>séances{delta(cur.sessions, prev.sessions)}</div></div>
+          <div style={S.statTile}><div style={S.statVal}>{fmtDur(cur.dur)}</div><div style={S.statLbl}>au total</div></div>
+          <div style={S.statTile}><div style={S.statVal}>{cur.sets}</div><div style={S.statLbl}>séries{delta(cur.sets, prev.sets)}</div></div>
+        </div>
+        <div style={{ fontSize: 12.5, opacity: 0.7, marginTop: 10, textAlign: "center" }}>Volume soulevé : <b>{cur.vol.toLocaleString("fr-FR")} kg</b>{delta(cur.vol, prev.vol, " kg")} <span style={{ opacity: 0.7 }}>vs période précédente</span></div>
+      </section>
+
+      <section style={S.card}>
+        <div style={S.cardTitle}>🏆 Records battus ({rep.records.length})</div>
+        {rep.records.length === 0 ? <div style={{ fontSize: 13, opacity: 0.6, marginTop: 4 }}>Aucun record sur la période. La régularité finit toujours par payer 💪</div> : (
+          <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 6, marginTop: 8 }}>
+            {rep.records.slice(-8).reverse().map((rc, i) => { const ex = EX_BY_KEY[rc.exKey]; return (
+              <button key={i} style={S.bestRow} onClick={() => onOpenExo(rc.exKey)}>
+                <div style={{ flex: 1, minWidth: 0, textAlign: "left" }}>
+                  <div style={{ fontWeight: 700, fontSize: 13.5 }}>{ex.name}</div>
+                  <div style={{ fontSize: 11.5, opacity: 0.6 }}>{new Date(rc.date).toLocaleDateString("fr-FR", { weekday: "short", day: "numeric", month: "short" })}</div>
+                </div>
+                <span style={{ fontSize: 12.5, fontWeight: 800, color: "#16a34a" }}>{fmt1RM(ex, rc.v)} <span style={{ opacity: 0.7 }}>(+{Math.round(rc.v - rc.prev)})</span></span>
+              </button>); })}
+          </div>
+        )}
+      </section>
+
+      <section style={S.card}>
+        <div style={S.cardTitle}>Séries par muscle</div>
+        <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 7, marginTop: 10 }}>
+          {muscles.map((m) => (
+            <div key={m.key} style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12.5 }}>
+              <span style={{ width: 86, flexShrink: 0 }}>{m.label}</span>
+              <div style={{ ...S.track, flex: 1, marginTop: 0 }}><div style={{ ...S.trackFill, width: `${(m.v / maxV) * 100}%`, background: "var(--accent,#e0245e)" }} /></div>
+              <span style={{ width: 52, textAlign: "right", fontVariantNumeric: "tabular-nums", fontWeight: 700 }}>{m.v ? Math.round(m.v * 10) / 10 : "—"}</span>
+            </div>
+          ))}
+        </div>
+        <div style={{ fontSize: 11, opacity: 0.5, marginTop: 8 }}>Séries pondérées par la part du muscle dans chaque exo.</div>
+      </section>
+
+      {rep.neglected.length > 0 && (
+        <section style={{ ...S.card, ...S.alertCard }}>
+          <div style={S.cardTitle}>😴 Muscles négligés</div>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 8 }}>
+            {rep.neglected.map((m) => <span key={m.key} style={S.prChip}><b>{m.label}</b>&nbsp;{m.days != null ? `· ${m.days} j` : "· jamais travaillé"}</span>)}
+          </div>
+          <div style={{ fontSize: 12, opacity: 0.7, marginTop: 8 }}>Pas travaillés depuis plus de 10 jours.</div>
+        </section>
+      )}
+
+      <section style={S.card}>
+        <div style={S.cardTitle}>📉 Stagnation ({stag.length})</div>
+        {stag.length === 0 ? <div style={{ fontSize: 13, opacity: 0.6, marginTop: 4 }}>Aucun exo bloqué : tout progresse 👌</div> : (
+          <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 8, marginTop: 8 }}>
+            {stag.map(([key, st]) => { const ex = EX_BY_KEY[key]; return (
+              <button key={key} style={{ ...S.bestRow, alignItems: "flex-start" }} onClick={() => onOpenExo(key)}>
+                <div style={{ flex: 1, minWidth: 0, textAlign: "left" }}>
+                  <div style={{ fontWeight: 700, fontSize: 13.5 }}>{ex.name} <span style={{ fontWeight: 600, color: "#d97706" }}>· {st.weeks} sem. sans record</span></div>
+                  <div style={{ fontSize: 12, opacity: 0.75, marginTop: 2, lineHeight: 1.4 }}>
+                    {st.variants.length ? <>Variante : <b>{st.variants.join(" ou ")}</b>. </> : null}{st.deload ? <>Ou semaine allégée : ~{fmtKg(st.deload)} kg × 8 (−10 %).</> : null}
+                  </div>
+                </div>
+                <span style={{ opacity: 0.35 }}>›</span>
+              </button>); })}
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}
+
 /* ------------------------------ JOURNAL ------------------------------ */
-function Journal({ sub, setSub, history, cardio, bw, profile, lifts, prs, gyms, dataTabProps, focusSessionId, onFocusHandled, flash, anomalies, onGoToSession }) {
+function Journal({ sub, setSub, history, cardio, bw, profile, lifts, prs, gyms, dataTabProps, focusSessionId, onFocusHandled, flash, anomalies, onGoToSession, stagnation, onOpenExo }) {
   return (
     <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 14 }}>
-      <Seg items={[["historique", "Historique"], ["calendrier", "Calendrier"], ["stats", "Stats"]]} value={sub} onChange={setSub} />
+      <Seg items={[["historique", "Historique"], ["bilan", "Bilan"], ["calendrier", "Calendrier"], ["stats", "Stats"]]} value={sub} onChange={setSub} />
+      {sub === "bilan" && <Report history={history} bw={bw} stagnation={stagnation || {}} onOpenExo={onOpenExo} onGoToSession={onGoToSession} />}
       {sub === "historique" && <History history={history} bw={bw} profile={profile} routines={[]} lifts={lifts} prs={prs} gyms={gyms} anomalies={anomalies} onAnomalyOk={dataTabProps.onAnomalyOk} onClear={dataTabProps.onClearHistory} onDeleteSession={dataTabProps.onDeleteSession} onUpdateSession={dataTabProps.onUpdateSession} focusSessionId={focusSessionId} onFocusHandled={onFocusHandled} flash={flash} />}
       {sub === "calendrier" && <Calendar history={history} cardio={cardio} onGoToSession={onGoToSession} />}
       {sub === "stats" && <StatsTab history={history} cardio={cardio} bw={bw} />}
@@ -4470,6 +4853,7 @@ function ProfilHub({ sub, setSub, profile, setProfile, muscleScores, bw, overall
       {sub === "rangs" && <>
         <section style={{ ...S.card, display: "flex", justifyContent: "center" }}><Avatar muscleScores={muscleScores} size={170} /></section>
         <RanksTab muscleScores={muscleScores} bw={bw} />
+        <RankScale bw={bw} />
       </>}
       {sub === "badges" && <StreakBadges history={history} levelInfo={levelInfo} prs={prs} lifts={lifts} bw={bw} />}
       {sub === "mesures" && <Measures profile={profile} setProfile={setProfile} flash={flash} />}
@@ -4539,11 +4923,12 @@ function BestPerfs({ lifts, bw, muscleScores, exStats, history, onOpen }) {
 }
 
 /* ---------------------------- FICHE EXO ------------------------------ */
-function ExoDetail({ exKey, history, lifts, prs, bw, exStats, anomalies, setBestLift, setPR, progressionFor, weightHistoryFor, exPhotos, onSetPhoto, onGoToSession, onClose, flash }) {
+function ExoDetail({ exKey, history, lifts, prs, bw, exStats, anomalies, goals = [], onAddGoal, onRemoveGoal, stagnation = {}, setBestLift, setPR, progressionFor, weightHistoryFor, exPhotos, onSetPhoto, onGoToSession, onClose, flash }) {
   const ex = EX_BY_KEY[exKey];
   const [sel, setSel] = useState(null);
   const [manual, setManual] = useState(false);
   const [shown, setShown] = useState(5); // 5 dernières performances, puis « Voir plus »
+  const [goalEdit, setGoalEdit] = useState(false);
   if (!ex) return null;
   const rec = lifts[exKey];
   const st = exStats[exKey];
@@ -4571,6 +4956,16 @@ function ExoDetail({ exKey, history, lifts, prs, bw, exStats, anomalies, setBest
         </div>
 
         <ExoRankBar exKey={exKey} />
+
+        {stagnation[exKey] && (() => { const sg = stagnation[exKey]; return (
+          <div style={{ ...S.stagBox, marginTop: 10 }}>📉 <b>Pas de record depuis {sg.weeks} semaines.</b> {sg.variants.length ? <>Essaie une variante : <b>{sg.variants.join(" ou ")}</b>. </> : null}{sg.deload ? <>Ou fais une semaine allégée à ~{fmtKg(sg.deload)} kg × 8 (−10 %) pour relancer.</> : null}</div>); })()}
+
+        <div style={{ marginTop: 12 }}>
+          {(() => { const g = goals.find((x) => x.exKey === exKey);
+            if (goalEdit) return <GoalEditor ex={ex} bw={bw} onCancel={() => setGoalEdit(false)} onSave={(ng) => { onAddGoal(ng); setGoalEdit(false); flash("Objectif fixé 🎯"); }} />;
+            if (g) return <GoalCard goal={g} status={goalStatus(g, history, lifts, bw)} onDelete={() => onRemoveGoal(g.id)} />;
+            return <button style={{ ...S.btnGhost, width: "100%", borderStyle: "dashed" }} onClick={() => setGoalEdit(true)}>🎯 Fixer un objectif daté</button>; })()}
+        </div>
 
         <div style={S.statGrid}>
           <div style={S.statTile}><div style={S.statVal}>{st?.count || 0}×</div><div style={S.statLbl}>réalisé</div></div>
@@ -4711,14 +5106,14 @@ function RanksTab({ muscleScores, bw }) {
           {ordered.map((m) => {
             const s = muscleScores[m.key]; const { tier, sub, tierIdx } = scoreToRank(s);
             const atTop = s >= (TIERS.length - 1) / TIERS.length;
-            const nextLabel = atTop ? "Sommet atteint 🔥" : sub > 1 ? `${tier.label} ${sub - 1}` : (TIERS[tierIdx + 1] ? `${TIERS[tierIdx + 1].label} 3` : "—");
+            const rpg = rankProgress(s); const nextLabel = rpg.top ? "Sommet atteint 🔥" : rpg.nextLabel;
             return (
               <div key={m.key} onClick={() => s > 0 && ctx && ctx.openRank(tierIdx, m.key)}
                    style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 13.5, cursor: s > 0 ? "pointer" : "default",
                             background: "var(--inner,#10151d)", borderRadius: 10, padding: "7px 10px" }}>
                 {s > 0 ? <RankBadge score={s} size={30} muscleKey={m.key} clickable={false} /> : <span style={{ width: 30 }} />}
                 <span style={{ flex: 1, opacity: 0.85, fontWeight: 600 }}>{m.label}</span>
-                <span style={{ color: tier.glow, fontWeight: 700 }}>{s > 0 ? `${tier.label} ${sub}` : "—"}</span>
+                <span style={{ color: tier.glow, fontWeight: 700 }}>{s > 0 ? rankProgress(s).label : "—"}</span>
                 <span style={{ opacity: 0.4 }}>→</span>
                 <span style={{ opacity: 0.7 }}>{nextLabel}</span>
               </div>
@@ -5208,22 +5603,31 @@ function ExoVideoPanel({ exKey, name, vidId, onSetVid, ytUrl }) {
   );
 }
 
-function SessionLogger({ session, onChange, lastSessionSets, prs, muscleScores, gyms = [], onAddGym, exPhotos, onSetPhoto, exVids, onSetVid, onFinish, onCancel, onMinimize }) {
+function SessionLogger({ session, onChange, lastSessionSets, prs, muscleScores, stagnation = {}, gyms = [], onAddGym, exPhotos, onSetPhoto, exVids, onSetVid, onFinish, onCancel, onMinimize }) {
   const routine = session.routine;
   const [addOpen, setAddOpen] = useState(false);       // picker "+ Ajouter un exercice"
   const [addSearch, setAddSearch] = useState("");
   const [addMuscle, setAddMuscle] = useState(null);
   const [showRoutineVid, setShowRoutineVid] = useState(false); // vidéo de la séance (routine importée de YouTube)
   const [elapsed, setElapsed] = useState(0);            // chrono séance
-  const [rest, setRest] = useState(0);                  // chrono repos restant
-  const [restTotal, setRestTotal] = useState(0);
+  // Repos basé sur une heure de fin : reste juste même si l'écran se verrouille.
+  const [restEnd, setRestEnd] = useState(() => (session.restEnd && session.restEnd > Date.now() ? session.restEnd : 0));
+  const [restTotal, setRestTotal] = useState(session.restTotal || 0);
+  const [now, setNow] = useState(Date.now());
+  const rest = restEnd ? Math.max(0, Math.ceil((restEnd - now) / 1000)) : 0;
   const startRef = useRef(session.startedAt || Date.now());
+  // Séries pré-remplies avec la dernière séance + progression automatique.
+  const buildExo = (key, nSets, targetReps, restSec, extra = {}) => {
+    const ex = EX_BY_KEY[key];
+    const plan = progressionPlan(ex, lastSessionSets(key), targetReps, nSets);
+    const empty = Array.from({ length: nSets }, () => (ex.isTime ? { secs: "", done: false } : { weight: "", reps: targetReps ? String(targetReps) : "", done: false }));
+    return { key, rest: restSec || 90, note: "", targetReps: Number(targetReps) || 0, sets: plan ? plan.sets : empty, planMsg: plan?.msg || null, bumped: !!plan?.bumped, ...extra };
+  };
   const [data, setData] = useState(() =>
-    session.data || routine.exercises.map((e) => {
-      const ex = EX_BY_KEY[e.key];
-      return { key: e.key, rest: e.rest || 90, note: "", sets: Array.from({ length: e.sets || 3 }, () => (ex.isTime ? { secs: "", done: false } : { weight: "", reps: String(e.targetReps || ""), done: false })) };
-    })
+    session.data || routine.exercises.map((e) => buildExo(e.key, e.sets || 3, e.targetReps, e.rest, e.ss ? { ss: e.ss } : {}))
   );
+  const [focus, setFocus] = useState(null); // { ei, si } série active (barre −/+ et disques)
+  const [barW, setBarW] = useState(() => { try { return Number(localStorage.getItem("apex_bar")) || 20; } catch { return 20; } });
   const [openYt, setOpenYt] = useState({});   // { [exKey]: bool } lecteur vidéo ouvert
   const [openInfo, setOpenInfo] = useState({}); // { [exKey]: bool } détails rang/objectif
   const [noteOpen, setNoteOpen] = useState({});
@@ -5233,7 +5637,7 @@ function SessionLogger({ session, onChange, lastSessionSets, prs, muscleScores, 
   const [gymEdit, setGymEdit] = useState(false);
 
   // Sauvegarde continue de la séance en cours (survit à la fermeture de la page).
-  useEffect(() => { onChange && onChange({ data, startedAt: startRef.current, pinned, gym }); }, [data, pinned, gym]);
+  useEffect(() => { onChange && onChange({ data, startedAt: startRef.current, pinned, gym, restEnd, restTotal }); }, [data, pinned, gym, restEnd]);
 
   // --- Priorité automatique : muscles en retard (sous la moyenne) = à travailler en priorité ---
   const laggingMuscles = useMemo(() => {
@@ -5251,15 +5655,14 @@ function SessionLogger({ session, onChange, lastSessionSets, prs, muscleScores, 
 
   // chrono séance
   useEffect(() => {
-    const id = setInterval(() => setElapsed(Math.floor((Date.now() - startRef.current) / 1000)), 1000);
-    return () => clearInterval(id);
+    const tick = () => { setNow(Date.now()); setElapsed(Math.floor((Date.now() - startRef.current) / 1000)); };
+    const id = setInterval(tick, 1000);
+    document.addEventListener("visibilitychange", tick); // recalcule dès qu'on revient sur l'appli
+    return () => { clearInterval(id); document.removeEventListener("visibilitychange", tick); };
   }, []);
-  // chrono repos
-  useEffect(() => {
-    if (rest <= 0) return;
-    const id = setInterval(() => setRest((r) => Math.max(0, r - 1)), 1000);
-    return () => clearInterval(id);
-  }, [rest]);
+  const startRest = (sec, label) => { const end = Date.now() + sec * 1000; setRestEnd(end); setRestTotal(sec); setNow(Date.now()); askNotifPermission(); scheduleRestNotif(end, label ? `Prochaine série : ${label}` : undefined); };
+  const addRest = (sec) => setRestEnd((e) => { const end = (e || Date.now()) + sec * 1000; scheduleRestNotif(end); return end; });
+  const skipRest = () => { setRestEnd(0); cancelRestNotif(); };
   // signal de fin de repos (vibration + bip)
   const prevRest = useRef(0);
   useEffect(() => {
@@ -5284,13 +5687,36 @@ function SessionLogger({ session, onChange, lastSessionSets, prs, muscleScores, 
   const update = (ei, si, field, val) => {
     const v = val.replace(",", ".");
     if (v !== "" && !/^\d*\.?\d*$/.test(v)) return;
-    setData((prev) => prev.map((ex, i) => i !== ei ? ex : { ...ex, sets: ex.sets.map((s, j) => j !== si ? s : { ...s, [field]: v }) }));
+    setData((prev) => prev.map((ex, i) => i !== ei ? ex : { ...ex, sets: ex.sets.map((s, j) => j !== si ? s : { ...s, [field]: v, pre: false }) }));
   };
+  // Boutons −/+ (charge par cran adapté, reps ±1)
+  const nudge = (ei, si, field, delta) => setData((prev) => prev.map((ex, i) => i !== ei ? ex : { ...ex, sets: ex.sets.map((s, j) => {
+    if (j !== si) return s;
+    const v = Math.max(0, roundLoad((Number(s[field]) || 0) + delta));
+    return { ...s, [field]: v ? String(v) : (field === "weight" ? "" : "0"), pre: false };
+  }) }));
+  // Supersets : groupes d'exos enchaînés sans repos entre eux
+  const ssMembers = (tag) => data.map((e, i) => (e.ss && e.ss === tag ? i : -1)).filter((i) => i >= 0);
+  const ssLabels = (() => { const m = {}; let n = 0; data.forEach((e) => { if (e.ss && !(e.ss in m)) m[e.ss] = String.fromCharCode(65 + n++); }); return m; })();
+  const linkNext = (ei) => setData((prev) => { if (ei >= prev.length - 1) return prev; const tag = prev[ei].ss || prev[ei + 1].ss || uid(); return prev.map((e, i) => (i === ei || i === ei + 1) ? { ...e, ss: tag } : e); });
+  const unlink = (ei) => setData((prev) => { const tag = prev[ei].ss; let next = prev.map((e, i) => i === ei ? { ...e, ss: undefined } : e); const left = next.filter((e) => e.ss === tag); if (left.length < 2) next = next.map((e) => e.ss === tag ? { ...e, ss: undefined } : e); return next; });
   const validateSet = (ei, si) => {
-    setData((prev) => prev.map((ex, i) => i !== ei ? ex : { ...ex, sets: ex.sets.map((s, j) => j !== si ? s : { ...s, done: !s.done }) }));
-    const r = data[ei].rest || 90; setRest(r); setRestTotal(r);
+    const wasDone = data[ei].sets[si]?.done;
+    setData((prev) => prev.map((ex, i) => i !== ei ? ex : { ...ex, sets: ex.sets.map((s, j) => j !== si ? s : { ...s, done: !s.done, pre: false }) }));
+    if (wasDone) return; // on dé-valide : pas de repos
+    const tag = data[ei].ss;
+    if (tag) {
+      const mem = ssMembers(tag); const pos = mem.indexOf(ei);
+      if (pos < mem.length - 1) { // pas le dernier du superset → on enchaîne directement
+        const nxt = mem[pos + 1]; setFocus({ ei: nxt, si: Math.min(si, data[nxt].sets.length - 1) });
+        setTimeout(() => { try { document.getElementById(`logex-${nxt}`)?.scrollIntoView({ behavior: "smooth", block: "start" }); } catch {} }, 60);
+        return;
+      }
+      const r = Math.max(...mem.map((i) => data[i].rest || 90)); startRest(r, EX_BY_KEY[data[mem[0]].key]?.name); return;
+    }
+    startRest(data[ei].rest || 90, EX_BY_KEY[data[ei].key]?.name);
   };
-  const addSet = (ei) => setData((prev) => prev.map((ex, i) => i !== ei ? ex : { ...ex, sets: [...ex.sets, EX_BY_KEY[ex.key].isTime ? { secs: "", done: false } : { weight: "", reps: "", done: false, ...(ex.sets[ex.sets.length - 1]?.pd ? { pd: true } : {}) }] }));
+  const addSet = (ei) => setData((prev) => prev.map((ex, i) => i !== ei ? ex : { ...ex, sets: [...ex.sets, EX_BY_KEY[ex.key].isTime ? { secs: "", done: false } : { weight: ex.sets[ex.sets.length - 1]?.weight || "", reps: ex.sets[ex.sets.length - 1]?.reps || "", done: false, ...(ex.sets[ex.sets.length - 1]?.pd ? { pd: true } : {}) }] }));
   // Signale l'exo « au poids du corps » (PD) : le poids saisi devient un lest optionnel.
   const togglePD = (ei) => setData((prev) => prev.map((ex, i) => {
     if (i !== ei) return ex;
@@ -5307,8 +5733,7 @@ function SessionLogger({ session, onChange, lastSessionSets, prs, muscleScores, 
   // Ajoute un exercice EN COURS de séance (n'importe lequel de la base).
   const addExercise = (key) => {
     const ex = EX_BY_KEY[key]; if (!ex) return;
-    setData((prev) => prev.some((e) => e.key === key) ? prev :
-      [...prev, { key, rest: 90, note: "", added: true, sets: Array.from({ length: 3 }, () => (ex.isTime ? { secs: "", done: false } : { weight: "", reps: "", done: false })) }]);
+    setData((prev) => prev.some((e) => e.key === key) ? prev : [...prev, buildExo(key, 3, 0, 90, { added: true })]);
     setAddOpen(false); setAddSearch(""); setAddMuscle(null);
   };
   const removeExercise = (ei) => {
@@ -5333,8 +5758,8 @@ function SessionLogger({ session, onChange, lastSessionSets, prs, muscleScores, 
                 <div style={{ fontSize: 22, fontWeight: 900, color: "#0ea5e9", fontVariantNumeric: "tabular-nums", lineHeight: 1.1 }}>{fmtTime(rest)}</div>
               </div>
               <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 4 }}>
-                <button style={S.restMini} onClick={() => setRest((r) => r + 15)}>+15</button>
-                <button style={S.restMini} onClick={() => setRest(0)}>Passer</button>
+                <button style={S.restMini} onClick={() => addRest(15)}>+15</button>
+                <button style={S.restMini} onClick={skipRest}>Passer</button>
               </div>
             </div>
           ) : <span style={{ fontSize: 11, opacity: 0.45, textAlign: "right", maxWidth: 110, lineHeight: 1.3 }}>Gardée même si tu fermes l'app</span>}
@@ -5391,8 +5816,12 @@ function SessionLogger({ session, onChange, lastSessionSets, prs, muscleScores, 
             const infoOpen = !!openInfo[ex.key];
             const doneCount = ex.sets.filter((s) => s.done).length;
             const pdAll = !meta.isTime && (meta.bw || ex.sets.every((st) => st.pd));
+            const ssTag = ex.ss && ssMembers(ex.ss).length > 1 ? ex.ss : null;
+            const ssPos = ssTag ? ssMembers(ssTag).indexOf(ei) : -1;
+            const stag = stagnation[ex.key];
             return (
-              <div key={ex.key} style={{ ...S.logCard, ...(pri ? S.cardPriority : {}) }}>
+              <div key={ex.key} id={`logex-${ei}`} style={{ ...S.logCard, ...(pri ? S.cardPriority : {}), ...(ssTag ? S.ssCard : {}), scrollMarginTop: 90 }}>
+                {ssTag && <div style={S.ssLabel}>🔗 Superset {ssLabels[ssTag]} · {ssPos + 1}/{ssMembers(ssTag).length}{ssPos < ssMembers(ssTag).length - 1 ? " — enchaîne sans repos" : " — repos après cet exo"}</div>}
                 {pri && (
                   <div style={S.priBanner}>
                     <span>🎯 Priorité{auto ? ` · ${muscleLabel(meta.primary)} en retard` : ""}</span>
@@ -5418,6 +5847,9 @@ function SessionLogger({ session, onChange, lastSessionSets, prs, muscleScores, 
                     <button style={S.menuBtn} disabled={ei === data.length - 1} onClick={() => move(ei, 1)}>▼ Descendre</button>
                     <button style={S.menuBtn} onClick={() => togglePin(ex.key)}>{pri ? "★ Priorité" : "☆ Priorité"}</button>
                     <button style={S.menuBtn} onClick={() => setOpenYt((o) => ({ ...o, [ex.key]: !o[ex.key] }))}>▶ Vidéo</button>
+                    {ssTag
+                      ? <button style={S.menuBtn} onClick={() => { unlink(ei); setMenuFor(null); }}>⛓ Délier</button>
+                      : ei < data.length - 1 && <button style={S.menuBtn} onClick={() => { linkNext(ei); setMenuFor(null); }}>🔗 Superset avec le suivant</button>}
                     <button style={{ ...S.menuBtn, color: "#ef4444" }} onClick={() => { setMenuFor(null); removeExercise(ei); }}>✕ Retirer</button>
                   </div>
                 )}
@@ -5436,7 +5868,9 @@ function SessionLogger({ session, onChange, lastSessionSets, prs, muscleScores, 
                     {zoneOf(ex.key) && <div style={S.zoneTag}>🎯 {zoneOf(ex.key)}</div>}
                   </div>
                 )}
-                {sugg && <div style={{ ...S.suggBox, marginTop: 8 }}>💡 {sugg.weight} kg × {sugg.reps} — {sugg.reason.charAt(0).toLowerCase() + sugg.reason.slice(1)}</div>}
+                {ex.planMsg && <div style={{ ...S.suggBox, marginTop: 8, ...(ex.bumped ? S.bumpBox : {}) }}>{ex.planMsg}{ex.sets.some((st) => st.pre) ? " · valeurs pré-remplies en gris, ✓ pour valider" : ""}</div>}
+                {!ex.planMsg && sugg && <div style={{ ...S.suggBox, marginTop: 8 }}>💡 {sugg.weight} kg × {sugg.reps} — {sugg.reason.charAt(0).toLowerCase() + sugg.reason.slice(1)}</div>}
+                {stag && <div style={{ ...S.stagBox, marginTop: 8 }}>📉 Pas de record depuis {stag.weeks} sem. — essaie {stag.variants.length ? <b>{stag.variants.join(" ou ")}</b> : "une variante"}{stag.deload ? <> ou une semaine allégée (~{fmtKg(stag.deload)} kg × 8)</> : null}.</div>}
 
                 {/* séries : grille fixe qui tient sur 320 px */}
                 <div style={{ ...S.setGrid, marginTop: 10, opacity: 0.5, fontSize: 10.5, fontWeight: 800, letterSpacing: 0.6, textTransform: "uppercase" }}>
@@ -5449,24 +5883,52 @@ function SessionLogger({ session, onChange, lastSessionSets, prs, muscleScores, 
                 <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 6, marginTop: 4 }}>
                   {ex.sets.map((set, si) => {
                     const isPR = !meta.isTime && pr && Number(set.weight) > Number(pr) && Number(set.reps) >= 1;
-                    const inp = { ...S.logInput, ...(set.done ? S.logDone : {}) };
+                    const inp = { ...S.logInput, ...(set.done ? S.logDone : {}), ...(set.pre ? S.logPre : {}) };
+                    const isFocus = focus && focus.ei === ei && focus.si === si;
+                    const onF = () => setFocus({ ei, si });
+                    const pl = isFocus && isBarbell(meta) && Number(set.weight) > 0 ? platesFor(set.weight, barW) : null;
+                    const inc = loadIncrement(meta, Number(set.weight) || 0);
                     return (
-                      <div key={si} style={S.setGrid}>
+                      <React.Fragment key={si}>
+                      <div style={S.setGrid} onClick={onF}>
                         <span style={{ display: "flex", flexDirection: "column", alignItems: "center", lineHeight: 1.05 }}>
                           <b style={{ fontSize: 14, opacity: set.done ? 1 : 0.55 }}>{isPR ? "🏆" : si + 1}</b>
                           {!meta.isTime && isPD(meta, set) && <span style={{ ...S.pdTag, marginRight: 0, marginTop: 2, fontSize: 8.5, padding: "0 4px" }}>PD</span>}
                         </span>
                         {meta.isTime ? (
-                          <input type="text" inputMode="decimal" placeholder="s" value={set.secs} onChange={(e) => update(ei, si, "secs", e.target.value)} style={{ ...inp, gridColumn: "2 / 4" }} />
+                          <input type="text" inputMode="decimal" placeholder="s" value={set.secs} onFocus={onF} onChange={(e) => update(ei, si, "secs", e.target.value)} style={{ ...inp, gridColumn: "2 / 4" }} />
                         ) : (
                           <>
-                            <input type="text" inputMode="decimal" placeholder={isPD(meta, set) ? "0" : "kg"} value={set.weight} onChange={(e) => update(ei, si, "weight", e.target.value)} style={{ ...inp, ...(isPR ? S.logPR : {}) }} />
-                            <input type="text" inputMode="numeric" placeholder="reps" value={set.reps} onChange={(e) => update(ei, si, "reps", e.target.value)} style={inp} />
+                            <input type="text" inputMode="decimal" placeholder={isPD(meta, set) ? "0" : "kg"} value={set.weight} onFocus={onF} onChange={(e) => update(ei, si, "weight", e.target.value)} style={{ ...inp, ...(isPR ? S.logPR : {}) }} />
+                            <input type="text" inputMode="numeric" placeholder="reps" value={set.reps} onFocus={onF} onChange={(e) => update(ei, si, "reps", e.target.value)} style={inp} />
                           </>
                         )}
-                        <button aria-label="Valider la série" style={{ ...S.checkBtn, ...(set.done ? S.checkOn : {}) }} onClick={() => validateSet(ei, si)}>✓</button>
-                        <button aria-label="Retirer la série" style={{ ...S.delSetBtn, visibility: ex.sets.length > 1 ? "visible" : "hidden" }} onClick={() => removeSet(ei, si)}>×</button>
+                        <button aria-label="Valider la série" style={{ ...S.checkBtn, ...(set.done ? S.checkOn : {}) }} onClick={(e) => { e.stopPropagation(); validateSet(ei, si); }}>✓</button>
+                        <button aria-label="Retirer la série" style={{ ...S.delSetBtn, visibility: ex.sets.length > 1 ? "visible" : "hidden" }} onClick={(e) => { e.stopPropagation(); removeSet(ei, si); }}>×</button>
                       </div>
+                      {isFocus && !meta.isTime && (
+                        <div style={S.nudgeBar}>
+                          <div style={S.nudgeGroup}>
+                            <button style={S.nudgeBtn} onClick={() => nudge(ei, si, "weight", -inc)}>−{fmtKg(inc)}</button>
+                            <span style={S.nudgeLbl}>kg</span>
+                            <button style={S.nudgeBtn} onClick={() => nudge(ei, si, "weight", inc)}>+{fmtKg(inc)}</button>
+                          </div>
+                          <div style={S.nudgeGroup}>
+                            <button style={S.nudgeBtn} onClick={() => nudge(ei, si, "reps", -1)}>−1</button>
+                            <span style={S.nudgeLbl}>reps</span>
+                            <button style={S.nudgeBtn} onClick={() => nudge(ei, si, "reps", 1)}>+1</button>
+                          </div>
+                          {pl && (
+                            <div style={S.platesRow}>
+                              <span style={{ opacity: 0.7 }}>De chaque côté :</span>
+                              {pl.plates.length ? pl.plates.map((p, k) => <span key={k} style={{ ...S.plate, ...(PLATE_STYLE[p] || {}) }}>{fmtKg(p)}</span>) : <span style={{ fontWeight: 700 }}>barre seule</span>}
+                              {!pl.ok && <span style={{ color: "#d97706", fontWeight: 700 }}>(+{fmtKg(pl.rest)} impossible)</span>}
+                              <button style={S.barToggle} onClick={() => { const n = barW === 20 ? 15 : barW === 15 ? 10 : 20; setBarW(n); try { localStorage.setItem("apex_bar", String(n)); } catch {} }}>barre {barW} kg</button>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                      </React.Fragment>
                     );
                   })}
                 </div>
@@ -5529,7 +5991,9 @@ function SessionLogger({ session, onChange, lastSessionSets, prs, muscleScores, 
 
         <div style={S.logBottom}>
         <button style={{ ...S.btnPrimary, width: "100%", padding: 15, fontSize: 15.5 }}
-          onClick={() => onFinish({ routineId: routine.id, name: routine.name, durationSec: elapsed, gymId: gym?.id || null, gymName: gym?.name || "", exercises: data.map((ex) => ({ key: ex.key, note: ex.note || "", rest: ex.rest || 90, sets: ex.sets.map(({ done, ...rest }) => rest) })) })}>
+          onClick={() => onFinish({ routineId: routine.id, name: routine.name, durationSec: elapsed, gymId: gym?.id || null, gymName: gym?.name || "", exercises: data.map((ex) => ({ key: ex.key, note: ex.note || "", rest: ex.rest || 90, ...(ex.ss ? { ss: ex.ss } : {}),
+            // les séries pré-remplies jamais touchées ni validées ne sont pas enregistrées
+            sets: ex.sets.filter((st) => !st.pre).map(({ done, pre, ...rest }) => rest) })).filter((ex) => ex.sets.length) })}>
           ✓ Terminer la séance ({fmtTime(elapsed)})
         </button>
         </div>
@@ -5625,7 +6089,7 @@ function History({ history, bw, profile, routines, lifts, prs, gyms = [], anomal
                     {s.exercises.map((ex) => { const meta = EX_BY_KEY[ex.key];
                       return (
                         <div key={ex.key} style={{ marginBottom: 12 }}>
-                          <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 6 }}><MuscleIcon muscles={meta?.muscles || {}} size={28} /><span style={{ fontWeight: 700, fontSize: 13.5 }}>{meta?.name || ex.key}</span></div>
+                          <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 6 }}><MuscleIcon muscles={meta?.muscles || {}} size={28} /><span style={{ fontWeight: 700, fontSize: 13.5 }}>{meta?.name || ex.key}</span>{ex.ss && <span style={{ ...S.ssLabel, marginBottom: 0 }}>🔗 superset</span>}</div>
                           <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 3 }}>
                             {ex.sets.map((st, i) => (
                               <div key={i} style={{ display: "flex", gap: 10, fontSize: 13, opacity: 0.8, paddingLeft: 36 }}>
@@ -6032,6 +6496,18 @@ const S = {
   perfRowOn: { borderColor: "var(--accent,#e0245e)" },
   suggNote: { fontSize: 12.5, marginTop: 8, lineHeight: 1.4, color: "var(--text,#fff)", opacity: 0.9 },
   inlineLink: { background: "none", border: "none", color: "var(--accent,#e0245e)", fontWeight: 700, fontSize: 12.5, cursor: "pointer", padding: "0 0 0 6px", textDecoration: "underline" },
+  logPre: { color: "var(--muted-2,#8a92a0)", fontWeight: 500, borderStyle: "dashed" },
+  bumpBox: { background: "rgba(14,165,233,.10)", borderColor: "rgba(14,165,233,.45)", color: "#0284c7", fontWeight: 600 },
+  stagBox: { background: "color-mix(in srgb, #f59e0b 10%, transparent)", border: "1px solid color-mix(in srgb, #f59e0b 45%, transparent)", borderRadius: 8, padding: "8px 10px", fontSize: 12.5, lineHeight: 1.4 },
+  ssCard: { borderLeft: "4px solid #8b5cf6" },
+  ssLabel: { fontSize: 11.5, fontWeight: 800, color: "#7c3aed", marginBottom: 8, letterSpacing: 0.2 },
+  nudgeBar: { display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8, padding: "8px", margin: "2px 0 4px", borderRadius: 12, background: "var(--inner,#10151d)", border: "1px solid var(--card-border,#1f2530)" },
+  nudgeGroup: { display: "flex", alignItems: "center", gap: 4, flex: 1, minWidth: 0 },
+  nudgeBtn: { flex: 1, minWidth: 0, height: 40, borderRadius: 10, border: "1px solid var(--border,#2a313d)", background: "var(--card,#141921)", color: "var(--text,#fff)", fontSize: 15, fontWeight: 800, cursor: "pointer", fontVariantNumeric: "tabular-nums" },
+  nudgeLbl: { fontSize: 11, opacity: 0.55, fontWeight: 700, width: 30, textAlign: "center" },
+  platesRow: { display: "flex", flexWrap: "wrap", alignItems: "center", gap: 5, width: "100%", fontSize: 12.5 },
+  plate: { minWidth: 28, padding: "3px 6px", borderRadius: 6, textAlign: "center", fontWeight: 800, fontSize: 12, background: "#64748b", color: "#fff" },
+  barToggle: { marginLeft: "auto", background: "none", border: "1px solid var(--border,#2a313d)", borderRadius: 8, padding: "3px 8px", fontSize: 11.5, fontWeight: 700, color: "var(--muted,#cdd4de)", cursor: "pointer" },
   // --- mobile : séance en cours ---
   logCard: { background: "var(--card,#141921)", border: "1px solid var(--card-border,#1f2530)", borderRadius: 18, padding: 14, boxShadow: "var(--shadow,none)" },
   setGrid: { display: "grid", gridTemplateColumns: "34px minmax(0,1fr) minmax(0,1fr) 44px 30px", gap: 6, alignItems: "center" },
