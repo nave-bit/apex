@@ -19,7 +19,7 @@ async function getSupabase() {
 
 /* ----------------------- SYNCHRO CLOUD (apex_data) -------------------- */
 // Clés localStorage synchronisées (doit rester aligné avec K + apex_measures).
-const SYNC_KEYS = ["apex_profile","apex_lifts","apex_routines","apex_history","apex_prs","apex_xp","apex_cardio","apex_onboarded","apex_measures","apex_exphotos","apex_exvids"];
+const SYNC_KEYS = ["apex_profile","apex_lifts","apex_routines","apex_history","apex_prs","apex_xp","apex_cardio","apex_onboarded","apex_measures","apex_exphotos","apex_exvids","apex_gyms","apex_lifetime"];
 
 const LOCAL_TS_KEY = "apex_updated_at"; // horodatage (ms) de la dernière modif locale
 
@@ -97,10 +97,12 @@ function mergeBundles(localB, cloudB, cloudNewer) {
   const out = {};
   for (const k of SYNC_KEYS) {
     const lv = localB[k], cv = cloudB[k];
-    if (k === "apex_routines" || k === "apex_history" || k === "apex_cardio" || k === "apex_measures") {
+    if (k === "apex_routines" || k === "apex_history" || k === "apex_cardio" || k === "apex_measures" || k === "apex_gyms") {
       out[k] = unionBy(lv, cv, cloudNewer);
     } else if (k === "apex_lifts" || k === "apex_prs" || k === "apex_xp" || k === "apex_exphotos" || k === "apex_exvids") {
       out[k] = mergeObj(lv, cv);
+    } else if (k === "apex_lifetime") { // pic d'XP cumulée : on garde le max (le niveau ne baisse jamais)
+      out[k] = Math.max(Number(lv) || 0, Number(cv) || 0);
     } else if (k === "apex_onboarded") {
       out[k] = !!(lv || cv);
     } else { // apex_profile : la plus récente
@@ -1447,7 +1449,7 @@ function decayXp(xp, lastTs, now = Date.now()) {
 // multiplicateur de performance d'une série (1 à 3 selon la qualité vs le rang)
 function perfMultiplier(ex, set, bw) {
   if (!ex || !bw) return 1;
-  const e = ex.isTime ? Number(set.secs) || 0 : estimate1RM(set.weight, set.reps);
+  const e = setPerf(ex, set, bw);
   if (!e) return 1;
   const score = perfToScore(ex, e, bw);
   return 1 + score * 2;
@@ -1468,7 +1470,7 @@ function computeXpFromHistory(history, bw, now = Date.now()) {
     (s.exercises || []).forEach((se) => {
       const ex = EX_BY_KEY[se.key]; if (!ex) return;
       se.sets.forEach((set) => {
-        const valid = set.secs || (set.weight && set.reps); if (!valid) return;
+        if (!setValid(ex, set)) return;
         const mult = perfMultiplier(ex, set, bw) * reg;
         Object.entries(ex.muscles).forEach(([mk, w]) => { gain[mk] = (gain[mk] || 0) + XP_PER_SET * w * mult; });
       });
@@ -1481,6 +1483,31 @@ function computeXpFromHistory(history, bw, now = Date.now()) {
   const out = {};
   MUSCLES.forEach((m) => { out[m.key] = acc[m.key] ? { xp: decayXp(acc[m.key], lastTs[m.key], now), lastTs: lastTs[m.key] } : { xp: 0, lastTs: now }; });
   return out;
+}
+
+/* ==================== NIVEAU CUMULATIF (ne baisse jamais) ==============
+   Le niveau = somme de l'XP de TOUTES les séances, sans décroissance.
+   Calibrage : ~1 h de séance classique (≈18 séries) ≈ 1 niveau,
+   donc ~200 h de salle ≈ niveau 200. Le pic est mémorisé (apex_lifetime)
+   pour que le niveau ne redescende jamais, même si l'historique est tronqué. */
+const XP_PER_LEVEL = 350;
+function sessionXp(session, bw, regMult) {
+  let xp = 0;
+  (session.exercises || []).forEach((se) => {
+    const ex = EX_BY_KEY[se.key]; if (!ex) return;
+    (se.sets || []).forEach((set) => { if (setValid(ex, set)) xp += XP_PER_SET * perfMultiplier(ex, set, bw) * regMult; });
+  });
+  return xp;
+}
+function lifetimeXpFromHistory(history, bw) {
+  const sorted = [...history].sort((a, b) => +new Date(a.date) - +new Date(b.date));
+  return sorted.reduce((acc, s) => acc + sessionXp(s, bw, regularityMultiplier(sorted, +new Date(s.date))), 0);
+}
+function levelFromLifetime(xp) {
+  const v = Math.max(0, xp || 0);
+  const level = 1 + Math.floor(v / XP_PER_LEVEL);
+  const into = v - (level - 1) * XP_PER_LEVEL;
+  return { level, into, need: XP_PER_LEVEL, pct: into / XP_PER_LEVEL, total: v };
 }
 
 /* ===================== SÉANCES PRÉCONSTRUITES ======================== */
@@ -1658,7 +1685,9 @@ function applyTheme(key) {
   root.setProperty("--header-grad", t.light
     ? `linear-gradient(180deg, ${t.bg} 70%, rgba(245,246,250,0))`
     : `linear-gradient(180deg, ${t.bg} 70%, rgba(13,16,21,0))`);
-  root.setProperty("--sheet", t.light ? "#fafbfe" : "#0d1015");        // fond du panneau de séance
+  root.setProperty("--sheet", t.light ? "#fafbfe" : "#0d1015");
+  root.setProperty("--track", t.light ? "#e6e9f0" : "#1b1f27");        // fond des barres de progression
+  root.setProperty("--chip-bg", t.light ? "#f1f3f8" : "rgba(255,255,255,.05)");        // fond du panneau de séance
   // couleurs sémantiques (validation, record, priorité) lisibles en clair comme en sombre
   root.setProperty("--ok-bg", t.light ? "rgba(38,150,88,.10)" : "#10201a");
   root.setProperty("--ok-text", t.light ? "#1d7a4a" : "#8fe0b0");
@@ -1766,13 +1795,79 @@ const NUTRITION_PLANS = {
 function perfToScore(ex, best1RM, bw) {
   if (!best1RM || !bw) return 0;
   if (ex.isTime) return Math.max(0, Math.min(1, best1RM / ex.eliteSeconds));
-  let eff = ex.bw ? bw + best1RM : best1RM;
+  // Exos au poids du corps : best1RM = part "lest" du 1RM (les reps au PD sont converties
+  // en lest équivalent par setPerf). eliteRatio = lest du sommet en × poids du corps.
+  const eff = best1RM;
   const target = ex.eliteRatio * bw; if (target <= 0) return 0;
   return Math.max(0, Math.min(1, eff / target));
 }
 function estimate1RM(weight, reps) {
   const w = Number(weight), r = Number(reps); if (!w || !r) return 0;
   if (r === 1) return Math.round(w); return Math.round(w * (1 + r / 30));
+}
+/* ----------------------- POIDS DU CORPS (PD) -------------------------- */
+/* Une série est "PD" si l'exo est au poids du corps par nature (tractions, dips…)
+   ou si l'utilisateur l'a signalé (set.pd). Le poids saisi devient alors un LEST
+   (0 / vide = poids du corps seul). */
+const isPD = (ex, set) => !!(ex?.bw || set?.pd);
+/* Performance d'une série (1RM estimé en kg, ou secondes pour les exos chronométrés).
+   - exo bw natif : on renvoie la part "lest" du 1RM (convention de perfToScore qui rajoute bw).
+   - exo signalé PD : charge = poids du corps + lest. */
+function setPerf(ex, set, bw) {
+  if (!ex || !set) return 0;
+  if (ex.isTime) return Number(set.secs) || 0;
+  const r = Number(set.reps); if (!r) return 0;
+  const w = Number(set.weight) || 0;
+  if (isPD(ex, set)) {
+    const body = Number(bw) || 0;
+    if (!body) return ex.bw && w ? estimate1RM(w, r) : 0;
+    const total = estimate1RM(body + w, r);
+    return ex.bw ? Math.max(0.5, total - body) : total;
+  }
+  return w ? estimate1RM(w, r) : 0;
+}
+const setValid = (ex, set) => !!(ex?.isTime ? Number(set?.secs) : (Number(set?.reps) && (Number(set?.weight) || isPD(ex, set))));
+const fmtLoad = (ex, set) => isPD(ex, set) ? (Number(set?.weight) ? `PD+${set.weight}kg` : "PD") : `${set?.weight || "—"}kg`;
+const fmtSet = (ex, set) => ex?.isTime ? `${set.secs}s` : `${fmtLoad(ex, set)} × ${set.reps || "—"}`;
+const bestPerfOf = (ex, sets, bw) => (sets || []).reduce((b, s) => Math.max(b, setPerf(ex, s, bw)), 0);
+/* Affichage d'un 1RM stocké (pour les exos bw natifs, c'est un lest). */
+const fmt1RM = (ex, v) => !v ? "—" : ex?.isTime ? `${Math.round(v)}s` : ex?.bw ? (v >= 1 ? `PD + ${Math.round(v)} kg` : "PD") : `${Math.round(v)} kg`;
+
+/* Progression à l'intérieur d'un palier (3 paliers par rang). */
+const RANK_STEP = 1 / (9 * 3);
+function rankProgress(score) {
+  const s = Math.max(0, Math.min(0.9999, score || 0));
+  const total = TIERS.length * 3;
+  const idx = Math.min(total - 1, Math.floor(s / RANK_STEP + 1e-9)); // palier courant (0..26)
+  const at = (i) => ({ tier: TIERS[Math.floor(i / 3)], tierIdx: Math.floor(i / 3), sub: (i % 3) + 1 });
+  const cur = at(idx), top = idx >= total - 1, nx = at(Math.min(total - 1, idx + 1));
+  const pct = top ? 1 : Math.max(0, Math.min(1, s / RANK_STEP - idx));
+  return { ...cur, within: pct, pct, label: `${cur.tier.label} ${cur.sub}`, nextLabel: top ? null : `${nx.tier.label} ${nx.sub}`, nextTier: nx.tier, top };
+}
+/* Texte concret du requis pour passer au palier suivant sur un exo :
+   ex. « 20 kg × 1 rep (ou 16 kg × 8) ». */
+function rankRequirement(ex, best1RM, bw) {
+  const t = nextRankTarget(ex, best1RM, bw);
+  if (!t) return { text: "Renseigne ton poids de corps (Profil) pour calculer le requis.", top: false };
+  if (t.top) return { text: "Rang maximal atteint 🔥", top: true };
+  const up = (x) => Math.ceil(x * 2) / 2; // arrondi au 0,5 kg supérieur
+  const unit = ex.perHand ? " kg/main" : " kg";
+  let main, alt = null;
+  if (ex.isTime) main = `tenir ${t.target1RM} s`;
+  else if (ex.bw) {
+    const total = (Number(bw) || 0) + t.target1RM; // charge totale (corps + lest) à soulever
+    const repsPD = bw ? Math.max(1, Math.ceil(30 * (total / bw - 1))) : null;
+    if (t.target1RM <= 0.5) main = `${repsPD || 1} rep${(repsPD || 1) > 1 ? "s" : ""} au poids du corps`;
+    else {
+      main = `PD + ${up(t.target1RM)} kg × 1 rep`;
+      if (repsPD && repsPD <= 30) alt = `${repsPD} reps au poids du corps`;
+    }
+  } else {
+    main = `${up(t.target1RM)}${unit} × 1 rep`;
+    const w8 = up(t.target1RM / (1 + 8 / 30));
+    if (w8 > 0) alt = `${w8}${unit} × 8`;
+  }
+  return { text: main, alt, nextLabel: t.nextLabel, target1RM: t.target1RM, top: false };
 }
 /* Que faut-il pour atteindre le prochain rang sur un exo ?
    Renvoie la charge 1RM cible et un texte d'explication. */
@@ -1782,14 +1877,14 @@ function nextRankTarget(ex, best1RM, bw) {
   const { tier, sub, tierIdx, within } = scoreToRank(cur);
   const perTier = 1 / TIERS.length;
   // score du palier suivant (sous-niveau supérieur, ou tier suivant)
-  let nextScore;
-  if (cur <= 0) nextScore = perTier / 3;
-  else { const step = perTier / 3; nextScore = Math.min(0.999, (Math.floor(cur / step) + 1) * step); }
-  if (nextScore >= 0.999 && cur >= (TIERS.length - 1) / TIERS.length) return { top: true };
+  const step = perTier / 3, total = TIERS.length * 3;
+  const idx = cur <= 0 ? 0 : Math.min(total - 1, Math.floor(cur / step + 1e-9));
+  if (cur > 0 && idx >= total - 1) return { top: true };
+  const nextScore = Math.min(0.9999, (idx + 1) * step + 1e-6);
   // inverse de perfToScore pour trouver la charge cible
   let target1RM;
   if (ex.isTime) target1RM = Math.ceil(nextScore * ex.eliteSeconds);
-  else { const eff = nextScore * ex.eliteRatio * bw; target1RM = Math.ceil(ex.bw ? eff - bw : eff); }
+  else target1RM = Math.ceil(nextScore * ex.eliteRatio * bw);
   const nr = scoreToRank(nextScore);
   return { top: false, target1RM, nextLabel: `${nr.tier.label} ${nr.sub}`, isTime: ex.isTime,
     delta: best1RM ? Math.max(0, target1RM - best1RM) : target1RM };
@@ -1810,7 +1905,7 @@ const store = {
   get(k, fb) { try { const v = window.localStorage.getItem(k); return v ? JSON.parse(v) : (mem[k] ?? fb); } catch { return mem[k] ?? fb; } },
   set(k, val) { mem[k] = val; try { window.localStorage.setItem(k, JSON.stringify(val)); } catch {} },
 };
-const K = { profile: "apex_profile", lifts: "apex_lifts", routines: "apex_routines", history: "apex_history", prs: "apex_prs", xp: "apex_xp", cardio: "apex_cardio", onboarded: "apex_onboarded", exphotos: "apex_exphotos", exvids: "apex_exvids" };
+const K = { profile: "apex_profile", lifts: "apex_lifts", routines: "apex_routines", history: "apex_history", prs: "apex_prs", xp: "apex_xp", cardio: "apex_cardio", onboarded: "apex_onboarded", exphotos: "apex_exphotos", exvids: "apex_exvids", gyms: "apex_gyms", lifetime: "apex_lifetime" };
 
 /* ----------------------------- UI BITS -------------------------------- */
 function hexPoints(cx, cy, r) {
@@ -1995,7 +2090,7 @@ function computeRankHistory(history, bw) {
       const ex = EX_BY_KEY[se.key]; if (!ex) return;
       let b = 0;
       (se.sets || []).forEach((set) => {
-        const e = ex.isTime ? Number(set.secs) || 0 : estimate1RM(set.weight, set.reps);
+        const e = setPerf(ex, set, bw);
         if (e > b) b = e;
       });
       if (b > 0 && b > (best[se.key] || 0)) {
@@ -2200,6 +2295,140 @@ function RankBadge({ score, size = 64, locked = false, muscleKey = null, tierIdx
     </div>
   );
 }
+/* ===================== RECORDS & BARRE DE RANG PAR EXO ================= */
+const ExoCtx = createContext(null);
+/* Pour chaque exo : PR poids (avec ses reps), PR reps (avec son poids), meilleur temps. */
+function computeExStats(history) {
+  const out = {};
+  (history || []).forEach((s) => (s.exercises || []).forEach((se) => {
+    const ex = EX_BY_KEY[se.key]; if (!ex) return;
+    const o = out[se.key] || (out[se.key] = { maxW: null, maxR: null, maxS: 0, count: 0 });
+    o.count++;
+    (se.sets || []).forEach((st) => {
+      if (ex.isTime) { const v = Number(st.secs) || 0; if (v > o.maxS) o.maxS = v; return; }
+      if (!setValid(ex, st)) return;
+      const w = Number(st.weight) || 0, r = Number(st.reps) || 0, pd = isPD(ex, st);
+      if (!o.maxW || w > o.maxW.weight || (w === o.maxW.weight && r > o.maxW.reps)) o.maxW = { weight: w, reps: r, pd };
+      if (!o.maxR || r > o.maxR.reps || (r === o.maxR.reps && w > o.maxR.weight)) o.maxR = { weight: w, reps: r, pd };
+    });
+  }));
+  return out;
+}
+/* Logo du rang + PR en poids (× reps) + PR en reps (@ poids). Affiché sur tous les exos. */
+function ExoPR({ exKey, badge = 34, showBadge = true, style }) {
+  const ctx = useContext(ExoCtx); const ex = EX_BY_KEY[exKey];
+  if (!ex) return null;
+  const st = ctx?.exStats?.[exKey];
+  const best = ctx?.lifts?.[exKey]?.best1RM || 0;
+  const manual = Number(ctx?.prs?.[exKey]) || 0;
+  const score = best ? perfToScore(ex, best, ctx?.bw) : 0;
+  let prW = st?.maxW || null;
+  if (manual && (!prW || manual > prW.weight)) prW = { weight: manual, reps: null, pd: !!ex.bw };
+  const chips = [];
+  if (ex.isTime) { if (st?.maxS || best) chips.push(<span key="t" style={S.prChip}>⏱ <b>{Math.max(st?.maxS || 0, best)}s</b></span>); }
+  else {
+    if (prW) chips.push(<span key="w" style={S.prChip} title="Record de charge">🏋️ <b>{fmtLoad(ex, prW)}</b>{prW.reps ? ` × ${prW.reps}` : ""}</span>);
+    if (st?.maxR) chips.push(<span key="r" style={S.prChip} title="Record de répétitions">🔁 <b>{st.maxR.reps} reps</b> @ {fmtLoad(ex, st.maxR)}</span>);
+  }
+  return (
+    <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0, ...style }}>
+      {showBadge && <RankBadge score={score} size={badge} locked={!best} muscleKey={ex.primary} />}
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 4, minWidth: 0 }}>
+        {chips.length ? chips : <span style={{ ...S.prChip, opacity: 0.6 }}>Pas encore de PR</span>}
+      </div>
+    </div>
+  );
+}
+/* Barre de rang d'un exo : palier actuel → palier suivant + requis concret. */
+function ExoRankBar({ exKey, best1RM, style }) {
+  const ctx = useContext(ExoCtx); const ex = EX_BY_KEY[exKey];
+  if (!ex) return null;
+  const bw = ctx?.bw || 0;
+  const best = best1RM != null ? best1RM : (ctx?.lifts?.[exKey]?.best1RM || 0);
+  const score = best ? perfToScore(ex, best, bw) : 0;
+  const rp = rankProgress(score);
+  const req = rankRequirement(ex, best, bw);
+  return (
+    <div style={{ ...S.rankBarBox, ...style }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8, fontSize: 12 }}>
+        <span style={{ fontWeight: 800, color: best ? rp.tier.glow : "var(--muted-2,#8a92a0)" }}>{best ? rp.label : "Non classé"}</span>
+        {!rp.top && <span style={{ fontWeight: 700, color: rp.nextTier.glow, opacity: 0.9 }}>{req.nextLabel || rp.nextLabel} ›</span>}
+      </div>
+      <div style={S.track}>
+        <div style={{ ...S.trackFill, width: `${Math.round((best ? rp.pct : 0) * 100)}%`, background: `linear-gradient(90deg, ${rp.tier.color}, ${rp.tier.glow})`, boxShadow: `0 0 10px ${rp.tier.glow}55` }} />
+      </div>
+      <div style={{ fontSize: 11.5, marginTop: 5, lineHeight: 1.4, color: "var(--muted,#cdd4de)" }}>
+        {req.top ? req.text : req.nextLabel
+          ? <>🎯 Besoin : <b style={{ color: "var(--text,#fff)" }}>{req.text}</b>{req.alt ? <span style={{ opacity: 0.7 }}> (ou {req.alt})</span> : null} pour passer <b>{req.nextLabel}</b></>
+          : req.text}
+      </div>
+    </div>
+  );
+}
+/* Barre animée (from → to, 0..1). */
+function AnimatedBar({ from = 0, to = 0, color = "#ffb55c", delay = 0, thin = false }) {
+  const [w, setW] = useState(from);
+  useEffect(() => { setW(from); const t = setTimeout(() => setW(to), 250 + delay); return () => clearTimeout(t); }, [from, to]);
+  return (
+    <div style={{ ...S.track, height: thin ? 6 : 9, marginTop: 6, position: "relative" }}>
+      <div style={{ position: "absolute", inset: 0, width: `${Math.round(from * 100)}%`, background: `${color}40`, borderRadius: 99 }} />
+      <div style={{ ...S.trackFill, position: "relative", width: `${Math.round(w * 100)}%`, background: `linear-gradient(90deg, ${color}aa, ${color})`, boxShadow: `0 0 10px ${color}66`, transition: "width 1.2s cubic-bezier(.2,.8,.2,1)" }} />
+    </div>
+  );
+}
+/* Barre de niveau : si on passe un ou plusieurs niveaux, elle se remplit, repart à 0, puis s'arrête à la nouvelle position. */
+function LevelBar({ from, to, levelsUp, color }) {
+  const [stage, setStage] = useState(0);
+  useEffect(() => { if (levelsUp > 0) { const t = setTimeout(() => setStage(1), 1300); return () => clearTimeout(t); } }, [levelsUp]);
+  if (levelsUp > 0 && stage === 0) return <AnimatedBar from={from} to={1} color={color} />;
+  if (levelsUp > 0) return <AnimatedBar key="after" from={0} to={to} color={color} />;
+  return <AnimatedBar from={from} to={to} color={color} />;
+}
+/* Début de séance : choisir la salle ou en créer une nouvelle. */
+function GymPicker({ gyms, routineName, onPick, onAdd, onCancel }) {
+  const sorted = useMemo(() => [...gyms].sort((a, b) => (b.lastUsed || 0) - (a.lastUsed || 0)), [gyms]);
+  const [sel, setSel] = useState(sorted[0]?.id || null);
+  const [adding, setAdding] = useState(gyms.length === 0);
+  const [name, setName] = useState("");
+  const canStart = adding ? name.trim().length > 0 : !!sel;
+  const start = () => {
+    if (!canStart) return;
+    if (adding) {
+      const existing = gyms.find((g) => g.name.toLowerCase() === name.trim().toLowerCase());
+      onPick(existing || onAdd(name));
+    } else onPick(gyms.find((g) => g.id === sel));
+  };
+  return (
+    <div style={{ ...S.overlay, alignItems: "center", padding: 16, zIndex: 300 }}>
+      <div style={{ ...S.card, width: "100%", maxWidth: 420, animation: "popIn .25s ease" }}>
+        <div style={{ fontSize: 12, letterSpacing: 1.5, opacity: 0.5, textTransform: "uppercase" }}>Nouvelle séance</div>
+        <div style={{ fontSize: 18, fontWeight: 800, margin: "2px 0 4px" }}>📍 Où t'entraînes-tu ?</div>
+        <div style={{ fontSize: 13, opacity: 0.65, marginBottom: 12 }}>« {routineName || "Séance"} » sera enregistrée avec cette salle.</div>
+        {sorted.length > 0 && (
+          <div style={{ display: "grid", gap: 6, maxHeight: 240, overflowY: "auto" }}>
+            {sorted.map((g) => (
+              <div key={g.id} onClick={() => { setSel(g.id); setAdding(false); }}
+                   style={{ ...S.pickRow, ...(!adding && sel === g.id ? S.pickRowOn : {}) }}>
+                <span style={{ fontSize: 18 }}>🏟️</span>
+                <span style={{ flex: 1, fontWeight: 600, fontSize: 14 }}>{g.name}</span>
+                <span style={{ fontSize: 16, color: !adding && sel === g.id ? "var(--accent,#e0245e)" : "transparent", fontWeight: 800 }}>✓</span>
+              </div>
+            ))}
+          </div>
+        )}
+        {adding ? (
+          <input autoFocus value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === "Enter" && start()}
+                 placeholder="Nom de la salle (ex. Basic-Fit Lyon 7)" style={{ ...S.input, marginTop: 10 }} />
+        ) : (
+          <button style={{ ...S.btnGhost, width: "100%", marginTop: 10, borderStyle: "dashed" }} onClick={() => setAdding(true)}>＋ Nouvelle salle</button>
+        )}
+        <button style={{ ...S.btnPrimary, width: "100%", padding: 14, marginTop: 12, opacity: canStart ? 1 : 0.45 }} disabled={!canStart} onClick={start}>Commencer la séance</button>
+        <button style={{ ...S.btnGhost, width: "100%", padding: 11, marginTop: 8 }} onClick={onCancel}>Annuler</button>
+      </div>
+    </div>
+  );
+}
+
 function starPoints(cx, cy, rOut, rIn, n) {
   let pts = [];
   for (let i = 0; i < n * 2; i++) {
@@ -2210,7 +2439,7 @@ function starPoints(cx, cy, rOut, rIn, n) {
   return pts.join(" ");
 }
 function ProgressBar({ value, color }) {
-  return <div style={{ height: 8, background: "#1b1f27", borderRadius: 99, overflow: "hidden" }}>
+  return <div style={{ height: 8, background: "var(--track,#1b1f27)", borderRadius: 99, overflow: "hidden" }}>
     <div style={{ width: `${Math.round(value * 100)}%`, height: "100%", background: `linear-gradient(90deg, ${color}aa, ${color})`, borderRadius: 99, transition: "width .5s cubic-bezier(.2,.8,.2,1)" }} /></div>;
 }
 /* Mini courbe de progression (1RM dans le temps) */
@@ -2360,6 +2589,11 @@ export default function App() {
   // Vidéos YouTube personnalisées par exercice : { [exKey]: videoId }
   const [exVids, setExVids] = useState(() => store.get(K.exvids, {}));
   const setExVid = (exKey, videoId) => setExVids((p) => { const n = { ...p }; if (videoId) n[exKey] = videoId; else delete n[exKey]; return n; });
+  // Salles de sport : [{ id, name, createdAt, lastUsed }]
+  const [gyms, setGyms] = useState(() => store.get(K.gyms, []));
+  // Pic d'XP cumulée (le niveau ne redescend jamais)
+  const [lifetimePeak, setLifetimePeak] = useState(() => Number(store.get(K.lifetime, 0)) || 0);
+  const [pendingStart, setPendingStart] = useState(null); // routine en attente du choix de salle
   const [focusSessionId, setFocusSessionId] = useState(null);
   const goToSession = (id) => { setFocusSessionId(id); setProfilSub("historique"); setTab("profil"); };
   const [celebration, setCelebration] = useState(null);
@@ -2378,6 +2612,8 @@ export default function App() {
   useEffect(() => store.set(K.xp, xpRaw), [xpRaw]);
   useEffect(() => store.set(K.exphotos, exPhotos), [exPhotos]);
   useEffect(() => store.set(K.exvids, exVids), [exVids]);
+  useEffect(() => store.set(K.gyms, gyms), [gyms]);
+  useEffect(() => store.set(K.lifetime, lifetimePeak), [lifetimePeak]);
   useEffect(() => { store.set("apex_live", live); }, [live]);
 
   // Demande au navigateur de CONSERVER les données du site (évite l'effacement automatique,
@@ -2451,7 +2687,7 @@ export default function App() {
       if (client) cloudSync.push(client, account.id);
     }, 1200);
     return () => clearTimeout(t);
-  }, [account?.id, profile, lifts, prs, routines, history, cardio, xpRaw, onboarded]);
+  }, [account?.id, profile, lifts, prs, routines, history, cardio, xpRaw, onboarded, gyms, lifetimePeak]);
 
   // Filet de sécurité : pousse aussi quand l'onglet passe en arrière-plan (capte les mesures)
   useEffect(() => {
@@ -2474,8 +2710,55 @@ export default function App() {
   const xpNow = useMemo(() => {
     const out = {}; MUSCLES.forEach((m) => (out[m.key] = xpData[m.key]?.xp || 0)); return out;
   }, [xpData]);
-  const totalXp = useMemo(() => Object.values(xpNow).reduce((a, b) => a + b, 0), [xpNow]);
-  const levelInfo = useMemo(() => levelFromXP(totalXp), [totalXp]);
+  // Niveau CUMULATIF : somme de l'XP de toutes les séances, jamais de baisse.
+  const lifetimeXp = useMemo(() => lifetimeXpFromHistory(history, bw), [history, bw]);
+  const totalXp = Math.max(lifetimeXp, lifetimePeak);
+  useEffect(() => { if (lifetimeXp > lifetimePeak) setLifetimePeak(Math.round(lifetimeXp)); }, [lifetimeXp]);
+  const levelInfo = useMemo(() => levelFromLifetime(totalXp), [totalXp]);
+
+  // Records par exo (depuis l'historique) : PR poids (avec reps) et PR reps (avec poids)
+  const exStats = useMemo(() => computeExStats(history), [history]);
+  // Migration douce : les séries au poids du corps comptent désormais dans les 1RM.
+  // On ne fait que RELEVER les records (max), jamais les baisser.
+  useEffect(() => {
+    if (!bw || !history.length) return;
+    setLifts((prev) => {
+      let changed = false; const next = { ...prev };
+      history.forEach((s) => (s.exercises || []).forEach((se) => {
+        const ex = EX_BY_KEY[se.key]; if (!ex) return;
+        const b = bestPerfOf(ex, se.sets, bw);
+        if (b > (next[se.key]?.best1RM || 0)) { next[se.key] = { history: [], ...next[se.key], best1RM: b }; changed = true; }
+      }));
+      return changed ? next : prev;
+    });
+  }, [bw]);
+  // Recalcule les records des exos touchés après modification/suppression d'une séance.
+  const rebuildLiftsFor = (keys, newHistory) => setLifts((prev) => {
+    const next = { ...prev };
+    keys.forEach((k) => {
+      const ex = EX_BY_KEY[k]; if (!ex) return;
+      const rec = prev[k] || { history: [] };
+      let best = (rec.history || []).reduce((m, h) => Math.max(m, Number(h.e1rm) || 0), 0); // saisies manuelles
+      newHistory.forEach((s) => { const se = s.exercises?.find((e) => e.key === k); if (se) best = Math.max(best, bestPerfOf(ex, se.sets, bw)); });
+      next[k] = { ...rec, best1RM: best };
+    });
+    return next;
+  });
+  const updateSession = (id, upd) => {
+    const old = history.find((s) => s.id === id);
+    const next = history.map((s) => s.id === id ? { ...s, ...upd } : s).sort((a, b) => +new Date(b.date) - +new Date(a.date));
+    setHistory(next);
+    const keys = new Set([...(old?.exercises || []), ...(upd.exercises || [])].map((e) => e.key));
+    rebuildLiftsFor(keys, next);
+    if (upd.gymId) setGyms((g) => g.map((x) => x.id === upd.gymId ? { ...x, lastUsed: Math.max(x.lastUsed || 0, +new Date(upd.date || Date.now())) } : x));
+  };
+  const deleteSession = (id) => {
+    const old = history.find((s) => s.id === id);
+    const next = history.filter((s) => s.id !== id);
+    setHistory(next);
+    rebuildLiftsFor(new Set((old?.exercises || []).map((e) => e.key)), next);
+  };
+  const addGym = (name) => { const g = { id: uid(), name: name.trim(), createdAt: Date.now(), lastUsed: Date.now() }; setGyms((p) => [...p, g]); return g; };
 
   const muscleScores = useMemo(() => {
     const acc = {}; MUSCLES.forEach((m) => (acc[m.key] = { sum: 0, w: 0 }));
@@ -2505,7 +2788,7 @@ export default function App() {
   const progressionFor = (exKey) => {
     const ex = EX_BY_KEY[exKey]; const pts = [];
     [...history].reverse().forEach((s) => { const f = s.exercises?.find((e) => e.key === exKey); if (!f) return;
-      let best = 0, bestSet = null; f.sets.forEach((st) => { const e = ex.isTime ? Number(st.secs) || 0 : estimate1RM(st.weight, st.reps); if (e > best) { best = e; bestSet = st; } });
+      let best = 0, bestSet = null; f.sets.forEach((st) => { const e = setPerf(ex, st, bw); if (e > best) { best = e; bestSet = st; } });
       if (best > 0) pts.push({ date: s.date, value: best, sessionId: s.id,
         weight: bestSet && !ex.isTime ? Number(bestSet.weight) || null : null,
         reps: bestSet && !ex.isTime ? Number(bestSet.reps) || null : null,
@@ -2537,7 +2820,7 @@ export default function App() {
     sessionExercises.forEach((se) => {
       const ex = EX_BY_KEY[se.key]; if (!ex) return;
       se.sets.forEach((set) => {
-        const valid = set.secs || (set.weight && set.reps); if (!valid) return;
+        if (!setValid(ex, set)) return;
         const mult = perfMultiplier(ex, set, bw) * reg;
         Object.entries(ex.muscles).forEach(([mk, w]) => { gain[mk] = (gain[mk] || 0) + XP_PER_SET * w * mult; });
       });
@@ -2583,30 +2866,45 @@ export default function App() {
     }
     // état AVANT
     const beforeLevel = levelInfo.level;
+    const beforeTotal = totalXp;
+    const beforeOverall = overall;
+    const before1RM = {}; session.exercises.forEach((se) => (before1RM[se.key] = lifts[se.key]?.best1RM || 0));
     const beforeRanks = {}; MUSCLES.forEach((m) => (beforeRanks[m.key] = scoreToRank(muscleScores[m.key]).tierIdx));
     const gain = grantXp(session.exercises);
 
-    const newHistory = [{ ...session, id: uid(), date: new Date().toISOString() }, ...history].slice(0, 300);
+    const newHistory = [{ ...session, id: uid(), date: new Date().toISOString() }, ...history].slice(0, 5000);
+    if (session.gymId) setGyms((g) => g.map((x) => x.id === session.gymId ? { ...x, lastUsed: Date.now() } : x));
     setHistory(newHistory);
     const newLifts = { ...lifts };
     session.exercises.forEach((se) => { const ex = EX_BY_KEY[se.key]; if (!ex) return;
-      let best = 0; se.sets.forEach((set) => { const e = ex.isTime ? Number(set.secs) || 0 : estimate1RM(set.weight, set.reps); if (e > best) best = e; });
+      const best = bestPerfOf(ex, se.sets, bw);
       if (best > 0) { const rec = newLifts[ex.key] || { history: [] }; newLifts[ex.key] = { best1RM: Math.max(best, rec.best1RM || 0), history: rec.history || [] }; } });
     setLifts(newLifts);
     setLive(null); setLiveOpen(false);
 
     // état APRÈS (recalculé sur les nouvelles données)
-    const afterXpData = computeXpFromHistory(newHistory, bw);
-    const afterTotalXp = Object.values(afterXpData).reduce((a, v) => a + (v.xp || 0), 0);
-    const afterLevel = levelFromXP(afterTotalXp).level;
+    // XP de la séance (régularité incluse) qui s'AJOUTE à l'XP cumulée
+    const sessXp = sessionXp(session, bw, regularityMultiplier(history));
+    const afterTotalXp = beforeTotal + sessXp;
+    setLifetimePeak((p) => Math.max(p, Math.round(afterTotalXp)));
+    const afterLevel = levelFromLifetime(afterTotalXp).level;
     const afterScores = {}; const accM = {}; MUSCLES.forEach((m) => (accM[m.key] = { sum: 0, w: 0 }));
     EXERCISES.forEach((ex) => { const rec = newLifts[ex.key]; if (!rec?.best1RM) return; const s = perfToScore(ex, rec.best1RM, bw); Object.entries(ex.muscles).forEach(([mk, w]) => { accM[mk].sum += s * w; accM[mk].w += w; }); });
     MUSCLES.forEach((m) => (afterScores[m.key] = accM[m.key].w > 0 ? accM[m.key].sum / accM[m.key].w : 0));
     const rankUps = MUSCLES.filter((m) => scoreToRank(afterScores[m.key]).tierIdx > beforeRanks[m.key])
       .map((m) => ({ muscle: m.label, tier: scoreToRank(afterScores[m.key]).tier, tierIdx: scoreToRank(afterScores[m.key]).tierIdx }));
 
-    const xpTotal = Math.round(Object.values(gain).reduce((a, b) => a + b, 0));
-    setCelebration({ xp: xpTotal, levelUp: afterLevel > beforeLevel ? afterLevel : null, rankUps });
+    const afterVals = Object.values(afterScores).filter((x) => x > 0);
+    const afterOverall = afterVals.length ? afterVals.reduce((a, b) => a + b, 0) / afterVals.length : 0;
+    const exos = session.exercises.map((se) => {
+      const ex = EX_BY_KEY[se.key]; if (!ex) return null;
+      const sessBest = bestPerfOf(ex, se.sets, bw);
+      if (!sessBest) return null;
+      return { key: se.key, before: before1RM[se.key] || 0, after: newLifts[se.key]?.best1RM || 0, sessBest };
+    }).filter(Boolean);
+    setCelebration({ xp: Math.round(sessXp), beforeTotal, afterTotal: afterTotalXp,
+      levelUp: afterLevel > beforeLevel ? afterLevel : null, beforeLevel, afterLevel,
+      beforeOverall, afterOverall, exos, rankUps, bw, gymName: session.gymName, durationSec: session.durationSec });
   };
 
   const addCardio = (entry) => { setCardio((prev) => [{ ...entry, id: uid(), date: new Date().toISOString() }, ...prev].slice(0, 200)); flash(`Cardio enregistré · ${entry.kcal} kcal ✓`); };
@@ -2614,10 +2912,10 @@ export default function App() {
   const importBackup = (data) => { if (data.profile) { setProfile(data.profile); setOnboarded(true); } if (data.best_lifts) setLifts(data.best_lifts); if (data.prs) setPrs(data.prs); if (data.routines) setRoutines(data.routines); if (data.sessions) setHistory(data.sessions); if (data.cardio) setCardio(data.cardio); if (data.xp) setXpRaw(data.xp); flash("Sauvegarde importée ✓"); };
   const importHevy = (sessions) => {
     sessions.forEach((s) => grantXp(s.exercises));
-    setHistory((prev) => [...sessions, ...prev].slice(0, 300));
+    setHistory((prev) => [...sessions, ...prev].slice(0, 5000));
     setLifts((prev) => { const next = { ...prev };
       sessions.forEach((s) => s.exercises.forEach((se) => { const ex = EX_BY_KEY[se.key]; if (!ex) return;
-        let best = 0; se.sets.forEach((set) => { const e = ex.isTime ? Number(set.secs) || 0 : estimate1RM(set.weight, set.reps); if (e > best) best = e; });
+        const best = bestPerfOf(ex, se.sets, bw);
         if (best > 0) { const rec = next[ex.key] || { history: [] }; next[ex.key] = { best1RM: Math.max(best, rec.best1RM || 0), history: rec.history || [] }; } }));
       return next; });
     flash(`${sessions.length} séances importées depuis Hevy ✓`); setTab("profil"); setProfilSub("historique");
@@ -2643,6 +2941,7 @@ export default function App() {
       backgroundSize: "cover", backgroundPosition: "center center", backgroundAttachment: "fixed", backgroundRepeat: "no-repeat",
     } : S.app}>
       <RankCtx.Provider value={rankCtxValue}>
+      <ExoCtx.Provider value={{ lifts, prs, bw, exStats }}>
       <style>{KEYFRAMES}</style>
       <Toast msg={toast} />
       <header style={S.header}>
@@ -2659,11 +2958,11 @@ export default function App() {
               <span style={{ fontSize: 11, opacity: 0.7, flexShrink: 0, whiteSpace: "nowrap" }}>Niv. <b style={{ color: "#ffb55c" }}>{levelInfo.level}</b></span>
             </div>
             {/* barre : progression vers le prochain rang */}
-            <div title="Progression vers le prochain rang" style={{ height: 5, background: "#1b1f27", borderRadius: 99, overflow: "hidden", marginTop: 4 }}>
+            <div title="Progression vers le prochain rang" style={{ height: 5, background: "var(--track,#1b1f27)", borderRadius: 99, overflow: "hidden", marginTop: 4 }}>
               <div style={{ width: `${Math.round(rankProg * 100)}%`, height: "100%", background: `linear-gradient(90deg, ${rk.tier.glow}aa, ${rk.tier.glow})`, borderRadius: 99, transition: "width .5s cubic-bezier(.2,.8,.2,1)" }} />
             </div>
             {/* barre : XP du niveau */}
-            <div title={`XP : ${Math.round(levelInfo.into)} / ${levelInfo.need}`} style={{ height: 5, background: "#1b1f27", borderRadius: 99, overflow: "hidden", marginTop: 3 }}>
+            <div title={`XP : ${Math.round(levelInfo.into)} / ${levelInfo.need}`} style={{ height: 5, background: "var(--track,#1b1f27)", borderRadius: 99, overflow: "hidden", marginTop: 3 }}>
               <div style={{ width: `${Math.round(levelInfo.pct * 100)}%`, height: "100%", background: "linear-gradient(90deg, #ffb55caa, #ffb55c)", borderRadius: 99, transition: "width .5s cubic-bezier(.2,.8,.2,1)" }} />
             </div>
           </div>
@@ -2698,18 +2997,26 @@ export default function App() {
           lifts={lifts} prs={prs} flash={flash} account={account} setAccount={setAccount} onResetOnboarding={() => { setOnboarded(false); }}
           focusSessionId={focusSessionId} onFocusHandled={() => setFocusSessionId(null)}
           dataTabProps={{ profile, routines, lifts, prs, history, cardio, xp: xpRaw, onImportBackup: importBackup, onImportHevy: importHevy, onImportRoutine: importRoutine, flash,
-            onClearHistory: () => setHistory([]), onDeleteSession: (id) => setHistory((p) => p.filter((s) => s.id !== id)), onUpdateSession: (id, upd) => setHistory((p) => p.map((s) => s.id === id ? { ...s, ...upd } : s)) }} />}
+            onClearHistory: () => setHistory([]), onDeleteSession: deleteSession, onUpdateSession: updateSession, gyms }} />}
         {tab === "exos" && <ExoByMuscle lifts={lifts} prs={prs} bw={bw} setBestLift={setBestLift} setPR={setPR} progressionFor={progressionFor} exoCount={exoCount} weightHistoryFor={weightHistoryFor} onGoToSession={goToSession} flash={flash} exPhotos={exPhotos} onSetPhoto={setExPhoto} />}
         {tab === "seances" && (editingRoutine
           ? <RoutineEditor routine={editingRoutine} onSave={saveRoutine} onCancel={() => setEditingRoutine(null)} exPhotos={exPhotos} onSetPhoto={setExPhoto} />
           : <SeancesHub sub={seancesSub} setSub={setSeancesSub} routines={routines} history={history} onImportYt={importRoutine}
               onNew={() => setEditingRoutine({ id: uid(), name: "", exercises: [] })} onEdit={setEditingRoutine} onDelete={deleteRoutine}
-              onStart={(r) => { setLive({ routine: r, data: null, startedAt: Date.now(), pinned: {} }); setLiveOpen(true); }} onExport={(r) => exportRoutine(r, flash)} onAddPreset={addPreset}
+              onStart={(r) => setPendingStart(r)} onExport={(r) => exportRoutine(r, flash)} onAddPreset={addPreset}
               cardio={cardio} bw={bw} onAddCardio={addCardio} onClearCardio={() => setCardio([])} />)}
         {tab === "nutrition" && <Nutrition profile={profile} setProfile={setProfile} />}
       </main>
 
-      {live && liveOpen && <SessionLogger session={live} onChange={(patch) => setLive((c) => c ? { ...c, ...patch } : c)} lastSessionSets={lastSessionSets} prs={prs} muscleScores={muscleScores} exPhotos={exPhotos} onSetPhoto={setExPhoto} exVids={exVids} onSetVid={setExVid} onFinish={completeSession} onCancel={() => { setLive(null); setLiveOpen(false); }} onMinimize={() => setLiveOpen(false)} />}
+      {pendingStart && <GymPicker gyms={gyms} routineName={pendingStart.name}
+        onCancel={() => setPendingStart(null)}
+        onPick={(gym) => {
+          setGyms((p) => p.map((x) => x.id === gym.id ? { ...x, lastUsed: Date.now() } : x));
+          setLive({ routine: pendingStart, data: null, startedAt: Date.now(), pinned: {}, gym: { id: gym.id, name: gym.name } });
+          setLiveOpen(true); setPendingStart(null);
+        }}
+        onAdd={(name) => addGym(name)} />}
+      {live && liveOpen && <SessionLogger session={live} onChange={(patch) => setLive((c) => c ? { ...c, ...patch } : c)} lastSessionSets={lastSessionSets} prs={prs} muscleScores={muscleScores} gyms={gyms} onAddGym={addGym} exPhotos={exPhotos} onSetPhoto={setExPhoto} exVids={exVids} onSetVid={setExVid} onFinish={completeSession} onCancel={() => { setLive(null); setLiveOpen(false); }} onMinimize={() => setLiveOpen(false)} />}
       {pendingFinish && <RoutineUpdateModal pending={pendingFinish} onKeep={() => finalizeSession(pendingFinish.session, false)} onUpdate={() => finalizeSession(pendingFinish.session, true)} />}
       {rankView && (
         <RankDetailModal
@@ -2721,6 +3028,7 @@ export default function App() {
       )}
       {celebration && <Celebration data={celebration} onClose={() => { setCelebration(null); setTab("profil"); setProfilSub("historique"); }} />}
       <footer style={S.footer}>Données sur ton appareil. Pense à exporter une sauvegarde (onglet Données).</footer>
+      </ExoCtx.Provider>
       </RankCtx.Provider>
     </div>
   );
@@ -2764,58 +3072,126 @@ function RoutineUpdateModal({ pending, onKeep, onUpdate }) {
 
 function Celebration({ data, onClose }) {
   const [xpShown, setXpShown] = useState(0);
-  const [phase, setPhase] = useState(0); // 0 xp, 1 ranks, 2 level
+  const [phase, setPhase] = useState(0); // 0 xp, 1 progression, 2 rangs
   useEffect(() => {
     let raf; const start = performance.now(); const dur = 1100;
-    const tick = (t) => { const p = Math.min(1, (t - start) / dur); setXpShown(Math.round(data.xp * (1 - Math.pow(1 - p, 3)))); if (p < 1) raf = requestAnimationFrame(tick); else setTimeout(() => setPhase(1), 350); };
+    const tick = (t) => { const p = Math.min(1, (t - start) / dur); setXpShown(Math.round(data.xp * (1 - Math.pow(1 - p, 3)))); if (p < 1) raf = requestAnimationFrame(tick); else setTimeout(() => setPhase(1), 250); };
     raf = requestAnimationFrame(tick); return () => cancelAnimationFrame(raf);
   }, [data.xp]);
-  useEffect(() => { if (phase === 1 && (!data.rankUps || !data.rankUps.length)) setPhase(2); }, [phase, data.rankUps]);
+  useEffect(() => { if (phase === 1) { const t = setTimeout(() => setPhase(2), 1400); return () => clearTimeout(t); } }, [phase]);
 
-  const confetti = Array.from({ length: 28 }).map((_, i) => {
+  const confetti = useMemo(() => Array.from({ length: 28 }).map((_, i) => {
     const colors = ["#e0245e", "#ffb55c", "#5ce0e0", "#c08bff", "#4ade80", "#f4d03f"];
     const left = Math.random() * 100, delay = Math.random() * 0.5, dur = 1.8 + Math.random() * 1.2;
     return <div key={i} style={{ position: "absolute", top: -20, left: `${left}%`, width: 8, height: 8, background: colors[i % colors.length], borderRadius: 2, animation: `confettiFall ${dur}s linear ${delay}s infinite` }} />;
-  });
+  }), []);
+
+  const lvB = levelFromLifetime(data.beforeTotal || 0);
+  const lvA = levelFromLifetime(data.afterTotal || 0);
+  const rkB = rankProgress(data.beforeOverall || 0);
+  const rkA = rankProgress(data.afterOverall || 0);
+  const rankJump = Math.floor((data.afterOverall || 0) / RANK_STEP) > Math.floor((data.beforeOverall || 0) / RANK_STEP);
 
   return (
     <div style={{ ...S.overlay, alignItems: "center", justifyContent: "center" }}>
       <div style={{ position: "absolute", inset: 0, overflow: "hidden", pointerEvents: "none" }}>{confetti}</div>
-      <div style={{ ...S.card, maxWidth: 360, width: "88%", textAlign: "center", padding: 28, animation: "popIn .4s cubic-bezier(.2,1.2,.4,1)", position: "relative", zIndex: 1 }}>
-        <div style={{ fontSize: 13, letterSpacing: 2, opacity: 0.5, textTransform: "uppercase", marginBottom: 4 }}>Séance terminée</div>
-        <div style={{ fontSize: 44, marginBottom: 6 }}>🔥</div>
-        <div style={{ fontSize: 16, opacity: 0.7 }}>Tu as gagné</div>
-        <div style={{ fontSize: 48, fontWeight: 900, color: "var(--accent-glow,#ff5c8a)", lineHeight: 1.1, fontVariantNumeric: "tabular-nums" }}>+{xpShown} <span style={{ fontSize: 22 }}>XP</span></div>
+      <div style={{ ...S.card, maxWidth: 400, width: "92%", maxHeight: "92vh", overflowY: "auto", textAlign: "center", padding: 22, animation: "popIn .4s cubic-bezier(.2,1.2,.4,1)", position: "relative", zIndex: 1 }}>
+        <div style={{ fontSize: 12, letterSpacing: 2, opacity: 0.5, textTransform: "uppercase" }}>Séance terminée</div>
+        {(data.gymName || data.durationSec) && <div style={{ fontSize: 12, opacity: 0.6, marginTop: 2 }}>{data.gymName ? `📍 ${data.gymName}` : ""}{data.gymName && data.durationSec ? " · " : ""}{data.durationSec ? `⏱ ${fmtTime(data.durationSec)}` : ""}</div>}
+        <div style={{ fontSize: 15, opacity: 0.7, marginTop: 10 }}>Tu as gagné</div>
+        <div style={{ fontSize: 46, fontWeight: 900, color: "var(--accent-glow,#ff5c8a)", lineHeight: 1.1, fontVariantNumeric: "tabular-nums" }}>+{xpShown} <span style={{ fontSize: 22 }}>XP</span></div>
 
-        {phase >= 1 && data.rankUps && data.rankUps.length > 0 && (
-          <div style={{ marginTop: 18, animation: "popIn .4s ease" }}>
+        {phase >= 1 && (
+          <div style={{ display: "grid", gap: 10, marginTop: 16, textAlign: "left", animation: "fadeIn .4s ease" }}>
+            {/* NIVEAU : l'XP de la séance s'ajoute à l'XP cumulée */}
+            <div style={S.celebBlock}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
+                <span style={S.miniLabel}>Niveau</span>
+                <span style={{ fontWeight: 900, color: "#ffb55c", fontSize: 18 }}>
+                  {data.afterLevel > data.beforeLevel ? <>{data.beforeLevel} <span style={{ opacity: 0.6 }}>→</span> {data.afterLevel} ⬆</> : data.afterLevel}
+                </span>
+              </div>
+              <LevelBar from={lvB.pct} to={lvA.pct} levelsUp={data.afterLevel - data.beforeLevel} color="#ffb55c" />
+              <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11.5, opacity: 0.65, marginTop: 4, fontVariantNumeric: "tabular-nums" }}>
+                <span>{Math.round(lvB.total)} + <b style={{ color: "#ffb55c" }}>{data.xp}</b> = {Math.round(lvA.total)} XP</span>
+                <span>encore {Math.max(0, Math.ceil(lvA.need - lvA.into))} XP → niv. {lvA.level + 1}</span>
+              </div>
+            </div>
+
+            {/* RANG GÉNÉRAL */}
+            <div style={S.celebBlock}>
+              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                <RankBadge score={data.afterOverall || 0} size={40} clickable={false} />
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 6 }}>
+                    <span style={{ fontWeight: 800, color: rkA.tier.glow }}>{rkA.label}{rankJump ? " ⬆" : ""}</span>
+                    {rkA.nextLabel && <span style={{ fontSize: 11.5, opacity: 0.6 }}>→ {rkA.nextLabel}</span>}
+                  </div>
+                  <AnimatedBar from={rankJump ? 0 : rkB.pct} to={rkA.pct} color={rkA.tier.glow} />
+                  <div style={{ fontSize: 11, opacity: 0.55, marginTop: 3 }}>Rang général · {Math.round(rkA.pct * 100)} % vers le palier suivant</div>
+                </div>
+              </div>
+            </div>
+
+            {/* EXERCICES de la séance */}
+            {data.exos && data.exos.length > 0 && (
+              <div style={S.celebBlock}>
+                <div style={{ ...S.miniLabel, marginBottom: 8 }}>Progression par exercice</div>
+                <div style={{ display: "grid", gap: 10 }}>
+                  {data.exos.map((e, i) => {
+                    const ex = EX_BY_KEY[e.key];
+                    const sB = e.before ? perfToScore(ex, e.before, data.bw) : 0;
+                    const sA = e.after ? perfToScore(ex, e.after, data.bw) : 0;
+                    const pB = rankProgress(sB), pA = rankProgress(sA);
+                    const jumped = Math.floor(sA / RANK_STEP) > Math.floor(sB / RANK_STEP);
+                    const req = rankRequirement(ex, e.after, data.bw);
+                    const gain = e.after - e.before;
+                    return (
+                      <div key={e.key} style={{ display: "flex", gap: 10, alignItems: "flex-start", animation: `slideUp .35s ease ${i * 0.08}s both` }}>
+                        <RankBadge score={sA} size={34} clickable={false} />
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <div style={{ display: "flex", justifyContent: "space-between", gap: 6 }}>
+                            <span style={{ fontWeight: 700, fontSize: 13.5, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{ex.name}</span>
+                            <span style={{ fontSize: 11.5, fontWeight: 700, color: jumped ? pA.tier.glow : "var(--muted-2,#8a92a0)", flexShrink: 0 }}>{jumped ? `${pB.label} → ${pA.label}` : pA.label}</span>
+                          </div>
+                          <AnimatedBar from={jumped ? 0 : pB.pct} to={pA.pct} color={pA.tier.glow} delay={i * 80} thin />
+                          <div style={{ fontSize: 11, opacity: 0.7, marginTop: 3, lineHeight: 1.35 }}>
+                            {gain > 0.4 && e.before > 0 && <span style={{ color: "var(--ok-text,#8fe0b0)", fontWeight: 700 }}>Record +{Math.round(gain)}{ex.isTime ? "s" : " kg"} · </span>}
+                            {req.top ? req.text : <>Prochain ({req.nextLabel}) : <b>{req.text}</b></>}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {phase >= 2 && data.rankUps && data.rankUps.length > 0 && (
+          <div style={{ marginTop: 16, animation: "popIn .4s ease" }}>
             <div style={{ fontSize: 12, letterSpacing: 1, opacity: 0.5, textTransform: "uppercase" }}>Rang supérieur !</div>
+            <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "center", gap: 14 }}>
             {data.rankUps.map((r, i) => (
               <div key={i} style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 4, marginTop: 12,
                                     animation: `popIn .5s cubic-bezier(.2,1.4,.4,1) ${i * 0.25}s both` }}>
                 <div style={{ position: "relative" }}>
-                  {/* halo qui explose au passage de rang */}
                   <div style={{ position: "absolute", inset: -10, borderRadius: "50%", background: `radial-gradient(circle, ${r.tier.glow}66, transparent 70%)`,
                                 animation: `rankBurst 1.1s ease-out ${i * 0.25}s both`, pointerEvents: "none" }} />
                   <div style={{ animation: `rankReveal .8s cubic-bezier(.2,1.3,.4,1) ${i * 0.25}s both` }}>
-                    <RankBadge score={(r.tierIdx + 0.5) / TIERS.length} size={78} clickable={false} />
+                    <RankBadge score={(r.tierIdx + 0.5) / TIERS.length} size={64} clickable={false} />
                   </div>
                 </div>
-                <span style={{ fontWeight: 800, fontSize: 15, color: r.tier.glow }}>{r.tier.label}</span>
-                <span style={{ fontSize: 12, opacity: 0.7 }}>{r.muscle}</span>
+                <span style={{ fontWeight: 800, fontSize: 14, color: r.tier.glow }}>{r.tier.label}</span>
+                <span style={{ fontSize: 11.5, opacity: 0.7 }}>{r.muscle}</span>
               </div>
             ))}
+            </div>
           </div>
         )}
 
-        {data.levelUp && (
-          <div style={{ marginTop: 18, animation: "popIn .5s ease", background: "var(--inner,#10151d)", borderRadius: 12, padding: "12px 16px" }}>
-            <div style={{ fontSize: 12, letterSpacing: 1, opacity: 0.5, textTransform: "uppercase" }}>Niveau supérieur</div>
-            <div style={{ fontSize: 30, fontWeight: 900, color: "#ffb55c" }}>Niveau {data.levelUp} ⬆</div>
-          </div>
-        )}
-
-        <button style={{ ...S.btnPrimary, width: "100%", padding: 14, marginTop: 22, fontSize: 15 }} onClick={onClose}>Continuer</button>
+        <button style={{ ...S.btnPrimary, width: "100%", padding: 14, marginTop: 20, fontSize: 15 }} onClick={onClose}>Continuer</button>
       </div>
     </div>
   );
@@ -3178,7 +3554,7 @@ function StatsTab({ history, cardio, bw }) {
     const pts = [];
     inRange.forEach((s) => {
       const f = s.exercises?.find((e) => e.key === exKey); if (!f) return;
-      let best = 0; f.sets.forEach((st) => { const e = ex?.isTime ? Number(st.secs) || 0 : estimate1RM(st.weight, st.reps); if (e > best) best = e; });
+      const best = ex ? bestPerfOf(ex, f.sets, bw) : 0;
       if (best > 0) pts.push({ date: s.date, value: best });
     });
     return pts.sort((a, b) => +new Date(a.date) - +new Date(b.date));
@@ -3732,7 +4108,7 @@ function Profil({ sub, setSub, overall, muscleScores, loggedCount, history, card
         </>
       )}
       {sub === "rangs" && <RanksTab muscleScores={muscleScores} bw={bw} />}
-      {sub === "historique" && <History history={history} bw={bw} profile={profile} routines={[]} lifts={lifts} prs={prs} onClear={dataTabProps.onClearHistory} onDeleteSession={dataTabProps.onDeleteSession} onUpdateSession={dataTabProps.onUpdateSession} focusSessionId={focusSessionId} onFocusHandled={onFocusHandled} flash={flash} />}
+      {sub === "historique" && <History history={history} bw={bw} profile={profile} routines={[]} lifts={lifts} prs={prs} onClear={dataTabProps.onClearHistory} onDeleteSession={dataTabProps.onDeleteSession} onUpdateSession={dataTabProps.onUpdateSession} gyms={dataTabProps.gyms || []} focusSessionId={focusSessionId} onFocusHandled={onFocusHandled} flash={flash} />}
       {sub === "stats" && <StatsTab history={history} cardio={cardio} bw={bw} />}
       {sub === "calendrier" && <Calendar history={history} cardio={cardio} />}
       {sub === "mesures" && <Measures profile={profile} setProfile={setProfile} flash={flash} />}
@@ -3869,17 +4245,15 @@ function ExoByMuscle({ lifts, prs, bw, setBestLift, setPR, progressionFor, exoCo
         <div onClick={() => setOpenExo(isOpen ? null : ex.key)} style={{ display: "flex", alignItems: "center", gap: 12, cursor: "pointer" }}>
           <ExoThumb exKey={ex.key} photo={exPhotos && exPhotos[ex.key]} size={44} editable onPhoto={onSetPhoto} />
           <div style={{ flex: 1 }}><div style={{ fontWeight: 700, fontSize: 14 }}>{ex.name}{ex.perHand ? <span style={{ fontSize: 11, opacity: 0.5, fontWeight: 500 }}> /main</span> : null}</div>
-            <div style={{ fontSize: 12, opacity: 0.55 }}>{rec?.best1RM ? (ex.isTime ? `Record : ${rec.best1RM}s` : `1RM estimé : ${rec.best1RM} kg`) : (ex.equipment ? ex.equipment : "Aucune donnée")}{prs[ex.key] ? ` · PR ${prs[ex.key]}kg` : ""}{exoCount(ex.key) > 0 ? ` · fait ${exoCount(ex.key)}×` : ""}</div></div>
-          {rec?.best1RM ? <RankBadge score={score} size={36} /> : <span style={{ fontSize: 12, color: "#e0245e", fontWeight: 600 }}>+ Ajouter</span>}
+            <div style={{ fontSize: 11.5, opacity: 0.55, marginBottom: 4 }}>{ex.bw ? <span style={S.pdTag}>PD</span> : null}{rec?.best1RM ? (ex.isTime ? `Record : ${Math.round(rec.best1RM)}s` : `1RM estimé : ${fmt1RM(ex, rec.best1RM)}`) : (ex.equipment ? ex.equipment : "Aucune donnée")}{exoCount(ex.key) > 0 ? ` · fait ${exoCount(ex.key)}×` : ""}</div>
+            <ExoPR exKey={ex.key} showBadge={false} /></div>
+          <RankBadge score={score} size={40} locked={!rec?.best1RM} muscleKey={ex.primary} />
         </div>
+        {rec?.best1RM ? <ExoRankBar exKey={ex.key} style={{ marginTop: 10 }} /> : null}
         {isOpen && (
           <div style={{ marginTop: 12, borderTop: "1px solid #232833", paddingTop: 12 }}>
             <ExoForm ex={ex} bw={bw} onSave={(e, w, r) => { setBestLift(ex.key, e, w, r); flash("Performance enregistrée ✓"); }} />
-            {(() => { const t = nextRankTarget(ex, rec?.best1RM, bw); if (!t) return null;
-              return t.top
-                ? <div style={{ ...S.suggBox, marginTop: 12, background: "#1f1c10", borderColor: "#5a4a1a", color: "#f4d03f" }}>🔥 Rang maximal atteint sur cet exercice — tu domines !</div>
-                : <div style={{ ...S.suggBox, marginTop: 12 }}>🎯 Pour passer <b>{t.nextLabel}</b> : {t.isTime ? `tiens ${t.target1RM}s` : `atteins ~${t.target1RM} kg en 1RM`}{!t.isTime && rec?.best1RM ? ` (soit +${t.delta} kg)` : ""}.</div>;
-            })()}
+            {!rec?.best1RM && <ExoRankBar exKey={ex.key} style={{ marginTop: 12 }} />}
             <PRInput ex={ex} value={prs[ex.key]} onSave={(v) => { setPR(ex.key, v); flash("PR enregistré ✓"); }} />
             <div style={{ marginTop: 14 }}><div style={S.miniLabel}>Progression du 1RM estimé</div><div style={{ marginTop: 6 }}><ProgressChart points={progressionFor(ex.key)} unit={ex.isTime ? "s" : "kg"} onGoToSession={onGoToSession} /></div></div>
             {!ex.isTime && <div style={{ marginTop: 14 }}><div style={S.miniLabel}>Charge max par séance (kg)</div><div style={{ marginTop: 6 }}><ProgressChart points={weightHistoryFor(ex.key)} unit="kg" onGoToSession={onGoToSession} /></div></div>}
@@ -3946,6 +4320,7 @@ function ExoByMuscle({ lifts, prs, bw, setBestLift, setPR, progressionFor, exoCo
 }
 function ExoForm({ ex, bw, onSave }) {
   const [weight, setWeight] = useState(""); const [reps, setReps] = useState(""); const [secs, setSecs] = useState("");
+  const [pd, setPd] = useState(false);
   if (ex.isTime) {
     const preview = Number(secs) || 0; const score = preview ? perfToScore(ex, preview, bw) : 0;
     return (
@@ -3958,15 +4333,17 @@ function ExoForm({ ex, bw, onSave }) {
       </div>
     );
   }
-  const e1rm = estimate1RM(weight, reps); const score = e1rm ? perfToScore(ex, e1rm, bw) : 0;
+  const pdOn = ex.bw || pd;
+  const e1rm = setPerf(ex, { weight, reps, pd }, bw); const score = e1rm ? perfToScore(ex, e1rm, bw) : 0;
   return (
     <div>
       <div style={{ display: "flex", gap: 10, alignItems: "flex-end", flexWrap: "wrap" }}>
-        <Field label={ex.bw ? "Charge ajoutée (kg)" : ex.perHand ? "Charge / main (kg)" : "Charge (kg)"} value={weight} onChange={setWeight} placeholder={ex.bw ? "0 = poids du corps" : "ex. 80"} />
+        <button title="Au poids du corps" onClick={() => !ex.bw && setPd((v) => !v)} style={{ ...S.pdBtn, ...(pdOn ? S.pdBtnOn : {}), height: 42, cursor: ex.bw ? "default" : "pointer" }}>PD</button>
+        <Field label={pdOn ? "Lest (kg, optionnel)" : ex.perHand ? "Charge / main (kg)" : "Charge (kg)"} value={weight} onChange={setWeight} placeholder={pdOn ? "0 = poids du corps" : "ex. 80"} />
         <Field label="Répétitions" value={reps} onChange={setReps} placeholder="ex. 5" />
         <button style={{ ...S.btnPrimary, opacity: e1rm ? 1 : 0.4 }} disabled={!e1rm} onClick={() => { onSave(e1rm, Number(weight), Number(reps)); setWeight(""); setReps(""); }}>Valider</button>
       </div>
-      {e1rm > 0 && <div style={S.previewBox}>1RM estimé : <b>{e1rm} kg</b> · Rang : <b style={{ color: scoreToRank(score).tier.glow }}>{scoreToRank(score).tier.label} {scoreToRank(score).sub}</b>{ex.bw && <span style={{ opacity: 0.5 }}> (corps {bw} + {weight || 0})</span>}</div>}
+      {e1rm > 0 && <div style={S.previewBox}>1RM estimé : <b>{fmt1RM(ex, e1rm)}</b> · Rang : <b style={{ color: scoreToRank(score).tier.glow }}>{scoreToRank(score).tier.label} {scoreToRank(score).sub}</b>{pdOn && <span style={{ opacity: 0.5 }}> (corps {bw} + {weight || 0})</span>}</div>}
     </div>
   );
 }
@@ -4211,7 +4588,7 @@ function RoutineEditor({ routine, onSave, onCancel, exPhotos, onSetPhoto }) {
           return (
             <div key={e.key} style={{ ...S.exoInner, marginTop: 8 }}>
               <div style={{ display: "flex", alignItems: "center", gap: 10 }}><ExoThumb exKey={e.key} photo={exPhotos && exPhotos[e.key]} size={36} editable onPhoto={onSetPhoto} />
-                <div style={{ flex: 1, fontWeight: 700, fontSize: 14 }}>{ex.name}</div>
+                <div style={{ flex: 1, minWidth: 0 }}><div style={{ fontWeight: 700, fontSize: 14, marginBottom: 4 }}>{ex.name}</div><ExoPR exKey={e.key} badge={26} /></div>
                 <button style={{ ...S.btnGhost, color: "#ff6b6b", padding: "4px 10px" }} onClick={() => toggle(e.key)}>×</button></div>
               <div style={{ display: "flex", gap: 10, marginTop: 8 }}>
                 <MiniNum label="Séries" value={e.sets} onChange={(v) => setExercises((p) => p.map((x) => x.key === e.key ? { ...x, sets: v } : x))} />
@@ -4317,7 +4694,7 @@ function ExoVideoPanel({ exKey, name, vidId, onSetVid, ytUrl }) {
   );
 }
 
-function SessionLogger({ session, onChange, lastSessionSets, prs, muscleScores, exPhotos, onSetPhoto, exVids, onSetVid, onFinish, onCancel, onMinimize }) {
+function SessionLogger({ session, onChange, lastSessionSets, prs, muscleScores, gyms = [], onAddGym, exPhotos, onSetPhoto, exVids, onSetVid, onFinish, onCancel, onMinimize }) {
   const routine = session.routine;
   const [addOpen, setAddOpen] = useState(false);       // picker "+ Ajouter un exercice"
   const [addSearch, setAddSearch] = useState("");
@@ -4335,9 +4712,11 @@ function SessionLogger({ session, onChange, lastSessionSets, prs, muscleScores, 
   );
   const [openYt, setOpenYt] = useState({});   // { [exKey]: bool } lecteur vidéo ouvert
   const [pinned, setPinned] = useState(session.pinned || {});   // { [exKey]: bool } priorité manuelle (override)
+  const [gym, setGym] = useState(session.gym || null);          // salle de la séance
+  const [gymEdit, setGymEdit] = useState(false);
 
   // Sauvegarde continue de la séance en cours (survit à la fermeture de la page).
-  useEffect(() => { onChange && onChange({ data, startedAt: startRef.current, pinned }); }, [data, pinned]);
+  useEffect(() => { onChange && onChange({ data, startedAt: startRef.current, pinned, gym }); }, [data, pinned, gym]);
 
   // --- Priorité automatique : muscles en retard (sous la moyenne) = à travailler en priorité ---
   const laggingMuscles = useMemo(() => {
@@ -4394,7 +4773,13 @@ function SessionLogger({ session, onChange, lastSessionSets, prs, muscleScores, 
     setData((prev) => prev.map((ex, i) => i !== ei ? ex : { ...ex, sets: ex.sets.map((s, j) => j !== si ? s : { ...s, done: !s.done }) }));
     const r = data[ei].rest || 90; setRest(r); setRestTotal(r);
   };
-  const addSet = (ei) => setData((prev) => prev.map((ex, i) => i !== ei ? ex : { ...ex, sets: [...ex.sets, EX_BY_KEY[ex.key].isTime ? { secs: "", done: false } : { weight: "", reps: "", done: false }] }));
+  const addSet = (ei) => setData((prev) => prev.map((ex, i) => i !== ei ? ex : { ...ex, sets: [...ex.sets, EX_BY_KEY[ex.key].isTime ? { secs: "", done: false } : { weight: "", reps: "", done: false, ...(ex.sets[ex.sets.length - 1]?.pd ? { pd: true } : {}) }] }));
+  // Signale l'exo « au poids du corps » (PD) : le poids saisi devient un lest optionnel.
+  const togglePD = (ei) => setData((prev) => prev.map((ex, i) => {
+    if (i !== ei) return ex;
+    const on = !ex.sets.every((st) => st.pd);
+    return { ...ex, sets: ex.sets.map((st) => ({ ...st, pd: on })) };
+  }));
   const removeSet = (ei, si) => setData((prev) => prev.map((ex, i) => i !== ei ? ex : { ...ex, sets: ex.sets.length > 1 ? ex.sets.filter((_, j) => j !== si) : ex.sets }));
   const setNote = (ei, val) => setData((prev) => prev.map((ex, i) => i !== ei ? ex : { ...ex, note: val }));
   const move = (ei, dir) => setData((prev) => {
@@ -4439,7 +4824,7 @@ function SessionLogger({ session, onChange, lastSessionSets, prs, muscleScores, 
         </div>
 
         {/* barre de progression du repos */}
-        {rest > 0 && <div style={{ height: 4, background: "#1b1f27", borderRadius: 99, overflow: "hidden", marginBottom: 12 }}>
+        {rest > 0 && <div style={{ height: 4, background: "var(--track,#1b1f27)", borderRadius: 99, overflow: "hidden", marginBottom: 12 }}>
           <div style={{ height: "100%", width: `${(rest / (restTotal || 1)) * 100}%`, background: "#5ce0e0", transition: "width 1s linear" }} /></div>}
 
         <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 10 }}>
@@ -4448,6 +4833,19 @@ function SessionLogger({ session, onChange, lastSessionSets, prs, muscleScores, 
             <button style={{ ...S.ytBtn, ...(showRoutineVid ? S.ytBtnOn : {}) }} onClick={() => setShowRoutineVid((v) => !v)}>▶ Vidéo de la séance</button>
           )}
         </div>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 12, flexWrap: "wrap" }}>
+          <span style={S.gymChip}>📍 {gym?.name || "Salle non renseignée"}</span>
+          <button style={{ ...S.restMini, padding: "4px 10px" }} onClick={() => setGymEdit((v) => !v)}>{gymEdit ? "fermer" : "changer"}</button>
+        </div>
+        {gymEdit && (
+          <div style={{ ...S.card, padding: 12, marginBottom: 12, display: "grid", gap: 6 }}>
+            {gyms.map((g) => (
+              <div key={g.id} onClick={() => { setGym({ id: g.id, name: g.name }); setGymEdit(false); }} style={{ ...S.pickRow, ...(gym?.id === g.id ? S.pickRowOn : {}) }}>🏟️ <span style={{ flex: 1, fontWeight: 600 }}>{g.name}</span></div>
+            ))}
+            <input placeholder="＋ Nouvelle salle puis Entrée" style={S.input}
+              onKeyDown={(e) => { if (e.key === "Enter" && e.currentTarget.value.trim() && onAddGym) { const g = onAddGym(e.currentTarget.value); setGym({ id: g.id, name: g.name }); setGymEdit(false); } }} />
+          </div>
+        )}
         {routine.ytId && showRoutineVid && (
           <div style={{ marginBottom: 12 }}>
             <div style={S.ytWrap}>
@@ -4497,13 +4895,17 @@ function SessionLogger({ session, onChange, lastSessionSets, prs, muscleScores, 
                       <span style={{ fontSize: 10, opacity: 0.45, fontWeight: 600, textTransform: "uppercase", letterSpacing: 0.5 }}>n°{ei + 1}</span>
                     </div>
                     {zoneOf(ex.key) && <div style={S.zoneTag}>🎯 {zoneOf(ex.key)}</div>}
-                    {last && <div style={{ fontSize: 11.5, opacity: 0.5 }}>Dernière fois : {last.filter(s=>s.weight&&s.reps).map((s) => `${s.weight}×${s.reps}`).join(", ") || "—"}</div>}
+                    {last && <div style={{ fontSize: 11.5, opacity: 0.5 }}>Dernière fois : {last.filter((s) => setValid(meta, s)).map((s) => meta.isTime ? `${s.secs}s` : `${isPD(meta, s) ? (Number(s.weight) ? "PD+" + s.weight : "PD") : s.weight}×${s.reps}`).join(", ") || "—"}</div>}
                   </div>
                   {/* priorité manuelle */}
                   <button title="Marquer en priorité" style={{ ...S.starBtn, ...(pri ? S.starOn : {}) }} onClick={() => togglePin(ex.key)}>{pri ? "★" : "☆"}</button>
                   {/* YouTube */}
                   <button title="Voir la technique sur YouTube" style={{ ...S.ytBtn, ...(openYt[ex.key] ? S.ytBtnOn : {}) }} onClick={() => setOpenYt((o) => ({ ...o, [ex.key]: !o[ex.key] }))}>▶ YT</button>
                 </div>
+
+                {/* rang de l'exo + records (poids & reps) + requis pour le palier suivant */}
+                <ExoPR exKey={ex.key} badge={30} style={{ marginBottom: 6 }} />
+                <ExoRankBar exKey={ex.key} style={{ marginBottom: 8 }} />
 
                 {/* panneau vidéo : lecteur intégré si une vidéo est enregistrée, sinon recherche + champ pour coller un lien */}
                 {openYt[ex.key] && (
@@ -4521,7 +4923,8 @@ function SessionLogger({ session, onChange, lastSessionSets, prs, muscleScores, 
                           <input type="text" inputMode="decimal" placeholder="secondes" value={set.secs} onChange={(e) => update(ei, si, "secs", e.target.value)} style={{ ...S.logInput, ...(set.done ? S.logDone : {}) }} />
                         ) : (
                           <>
-                            <input type="text" inputMode="decimal" placeholder="kg" value={set.weight} onChange={(e) => update(ei, si, "weight", e.target.value)} style={{ ...S.logInput, ...(set.done ? S.logDone : {}), ...(isPR ? S.logPR : {}) }} />
+                            {isPD(meta, set) && <span style={S.pdTag}>PD</span>}
+                            <input type="text" inputMode="decimal" placeholder={isPD(meta, set) ? "+ lest" : "kg"} value={set.weight} onChange={(e) => update(ei, si, "weight", e.target.value)} style={{ ...S.logInput, ...(set.done ? S.logDone : {}), ...(isPR ? S.logPR : {}) }} />
                             <span style={{ opacity: 0.4 }}>×</span>
                             <input type="text" inputMode="numeric" placeholder="reps" value={set.reps} onChange={(e) => update(ei, si, "reps", e.target.value)} style={{ ...S.logInput, ...(set.done ? S.logDone : {}) }} />
                           </>
@@ -4535,6 +4938,9 @@ function SessionLogger({ session, onChange, lastSessionSets, prs, muscleScores, 
                 </div>
                 <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
                   <button style={{ ...S.btnGhost, fontSize: 12 }} onClick={() => addSet(ei)}>+ série</button>
+                  {!meta.isTime && (meta.bw
+                    ? <span style={{ ...S.pdBtn, ...S.pdBtnOn, cursor: "default" }} title="Exercice au poids du corps">PD</span>
+                    : <button title="Signaler : au poids du corps" style={{ ...S.pdBtn, ...(ex.sets.every((st) => st.pd) ? S.pdBtnOn : {}) }} onClick={() => togglePD(ei)}>PD · poids du corps</button>)}
                   <button title="Retirer cet exercice de la séance" style={{ ...S.btnGhost, fontSize: 12, color: "#ff6b6b", marginLeft: "auto" }} onClick={() => removeExercise(ei)}>× retirer l'exo</button>
                 </div>
 
@@ -4575,6 +4981,7 @@ function SessionLogger({ session, onChange, lastSessionSets, prs, muscleScores, 
                           <div style={{ fontWeight: 600, fontSize: 13.5 }}>{ex2.name}</div>
                           {zoneOf(ex2.key) && <div style={{ fontSize: 10.5, opacity: 0.55, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{zoneOf(ex2.key)}</div>}
                         </div>
+                        <ExoPR exKey={ex2.key} badge={26} style={{ flexShrink: 0, maxWidth: "45%" }} />
                         <span style={{ fontSize: 18, color: already ? "var(--muted,#3a3f4a)" : "var(--accent,#e0245e)", fontWeight: 800 }}>{already ? "✓" : "+"}</span>
                       </div>
                     );
@@ -4586,7 +4993,7 @@ function SessionLogger({ session, onChange, lastSessionSets, prs, muscleScores, 
         </div>
 
         <button style={{ ...S.btnPrimary, width: "100%", padding: 15, marginTop: 16, fontSize: 15 }}
-          onClick={() => onFinish({ routineId: routine.id, name: routine.name, durationSec: elapsed, exercises: data.map((ex) => ({ key: ex.key, note: ex.note || "", rest: ex.rest || 90, sets: ex.sets.map(({ done, ...rest }) => rest) })) })}>
+          onClick={() => onFinish({ routineId: routine.id, name: routine.name, durationSec: elapsed, gymId: gym?.id || null, gymName: gym?.name || "", exercises: data.map((ex) => ({ key: ex.key, note: ex.note || "", rest: ex.rest || 90, sets: ex.sets.map(({ done, ...rest }) => rest) })) })}>
           ✓ Terminer la séance ({fmtTime(elapsed)})
         </button>
         <button style={{ ...S.btnGhost, width: "100%", padding: 12, marginTop: 8, color: "#ff6b6b" }}
@@ -4599,19 +5006,23 @@ function SessionLogger({ session, onChange, lastSessionSets, prs, muscleScores, 
 }
 
 /* --------------------------- HISTORIQUE ------------------------------- */
-function History({ history, bw, profile, routines, lifts, prs, onClear, onDeleteSession, onUpdateSession, focusSessionId, onFocusHandled, flash }) {
-  const volumeOf = (s) => { let v = 0; s.exercises.forEach((ex) => ex.sets.forEach((st) => { v += (Number(st.weight) || 0) * (Number(st.reps) || 0); })); return Math.round(v); };
+/* date ISO <-> valeur d'un <input type="datetime-local"> (heure locale) */
+const toLocalInput = (iso) => { const d = new Date(iso || Date.now()); const p = (n) => String(n).padStart(2, "0"); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`; };
+const fromLocalInput = (v) => { const d = new Date(v); return isNaN(+d) ? null : d.toISOString(); };
+function History({ history, bw, profile, routines, lifts, prs, gyms = [], onClear, onDeleteSession, onUpdateSession, focusSessionId, onFocusHandled, flash }) {
+  // volume : pour les séries PD, la charge = poids du corps + lest
+  const volumeOf = (s) => { let v = 0; s.exercises.forEach((ex) => { const meta = EX_BY_KEY[ex.key]; ex.sets.forEach((st) => { const load = isPD(meta, st) ? (Number(bw) || 0) + (Number(st.weight) || 0) : (Number(st.weight) || 0); v += load * (Number(st.reps) || 0); }); }); return Math.round(v); };
   const prevSameName = (s, idx) => history.slice(idx + 1).find((h) => h.name === s.name && h.routineId === s.routineId);
   const [openId, setOpenId] = useState(null);
   const [editing, setEditing] = useState(null); // session en cours d'édition (copie)
 
-  const startEdit = (s) => setEditing(JSON.parse(JSON.stringify(s)));
+  const startEdit = (s) => { const c = JSON.parse(JSON.stringify(s)); c._dt = toLocalInput(c.date); c._dur = c.durationSec >= 60 ? String(Math.round(c.durationSec / 60)) : ""; setEditing(c); };
 
   // Arrivée depuis un graphe : ouvrir + éditer directement la séance ciblée
   useEffect(() => {
     if (!focusSessionId) return;
     const s = history.find((h) => h.id === focusSessionId);
-    if (s) { setOpenId(focusSessionId); setEditing(JSON.parse(JSON.stringify(s))); }
+    if (s) { setOpenId(focusSessionId); startEdit(s); }
     onFocusHandled?.();
   }, [focusSessionId]);
 
@@ -4620,7 +5031,17 @@ function History({ history, bw, profile, routines, lifts, prs, onClear, onDelete
     setEditing((p) => ({ ...p, exercises: p.exercises.map((ex, i) => i !== ei ? ex : { ...ex, sets: ex.sets.map((st, j) => j !== si ? st : { ...st, [field]: v }) }) }));
   };
   const delSet = (ei, si) => setEditing((p) => ({ ...p, exercises: p.exercises.map((ex, i) => i !== ei ? ex : { ...ex, sets: ex.sets.filter((_, j) => j !== si) }) }));
-  const saveEdit = () => { onUpdateSession(editing.id, { name: editing.name, exercises: editing.exercises }); setEditing(null); flash("Séance modifiée ✓"); };
+  const addSetEdit = (ei) => setEditing((p) => ({ ...p, exercises: p.exercises.map((ex, i) => { if (i !== ei) return ex; const last = ex.sets[ex.sets.length - 1] || {}; return { ...ex, sets: [...ex.sets, EX_BY_KEY[ex.key]?.isTime ? { secs: "" } : { weight: last.weight || "", reps: last.reps || "", ...(last.pd ? { pd: true } : {}) }] }; }) }));
+  const togglePDEdit = (ei) => setEditing((p) => ({ ...p, exercises: p.exercises.map((ex, i) => { if (i !== ei) return ex; const on = !ex.sets.every((st) => st.pd); return { ...ex, sets: ex.sets.map((st) => ({ ...st, pd: on })) }; }) }));
+  const saveEdit = () => {
+    const date = fromLocalInput(editing._dt) || editing.date;
+    const g = gyms.find((x) => x.id === editing.gymId);
+    const dur = Number(editing._dur);
+    onUpdateSession(editing.id, { name: editing.name, date, exercises: editing.exercises.map((ex) => ({ ...ex, sets: ex.sets.filter((st) => st.secs || st.reps || st.weight) })),
+      gymId: editing.gymId || null, gymName: g ? g.name : (editing.gymId ? editing.gymName : ""),
+      durationSec: dur > 0 ? dur * 60 : editing.durationSec });
+    setEditing(null); flash("Séance modifiée ✓");
+  };
 
   return (
     <div style={{ display: "grid", gap: 12 }}>
@@ -4637,7 +5058,8 @@ function History({ history, bw, profile, routines, lifts, prs, onClear, onDelete
               <div key={s.id} style={S.card}>
                 <div onClick={() => setOpenId(isOpen ? null : s.id)} style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", cursor: "pointer" }}>
                   <div><div style={{ fontWeight: 800, fontSize: 16 }}>{s.name || "Séance"}</div>
-                    <div style={{ fontSize: 12, opacity: 0.55 }}>{new Date(s.date).toLocaleDateString("fr-FR", { weekday: "short", day: "numeric", month: "short", year: "numeric" })}{s.durationSec ? ` · ${fmtTime(s.durationSec)}` : ""}{s.source === "hevy" ? " · Hevy" : ""}</div></div>
+                    <div style={{ fontSize: 12, opacity: 0.55 }}>{new Date(s.date).toLocaleDateString("fr-FR", { weekday: "short", day: "numeric", month: "short", year: "numeric" })}{" · "}{new Date(s.date).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}{s.durationSec ? ` · ${fmtTime(s.durationSec)}` : ""}{s.source === "hevy" ? " · Hevy" : ""}</div>
+                    {s.gymName && <div style={{ fontSize: 11.5, opacity: 0.65, marginTop: 2 }}>📍 {s.gymName}</div>}</div>
                   <div style={{ textAlign: "right" }}><div style={{ fontSize: 11, opacity: 0.4 }}>Volume</div>
                     <div style={{ fontWeight: 800, color: "#ff5c8a" }}>{vol} kg</div>
                     {diff != null && <div style={{ fontSize: 11, fontWeight: 700, color: diff >= 0 ? "#4ade80" : "#ff6b6b" }}>{diff >= 0 ? "▲" : "▼"} {Math.abs(diff)} kg</div>}</div>
@@ -4645,7 +5067,7 @@ function History({ history, bw, profile, routines, lifts, prs, onClear, onDelete
 
                 {!isOpen && (
                   <div style={{ display: "grid", gap: 4, marginTop: 10 }}>
-                    {s.exercises.map((ex) => { const meta = EX_BY_KEY[ex.key]; const done = ex.sets.filter((st) => (st.weight && st.reps) || st.secs).length;
+                    {s.exercises.map((ex) => { const meta = EX_BY_KEY[ex.key]; const done = ex.sets.filter((st) => setValid(meta, st)).length;
                       return <div key={ex.key} style={{ display: "flex", justifyContent: "space-between", fontSize: 13 }}><span style={{ opacity: 0.85 }}>{meta?.name || ex.key}</span><span style={{ opacity: 0.5 }}>{done} séries</span></div>; })}
                   </div>
                 )}
@@ -4660,7 +5082,7 @@ function History({ history, bw, profile, routines, lifts, prs, onClear, onDelete
                             {ex.sets.map((st, i) => (
                               <div key={i} style={{ display: "flex", gap: 10, fontSize: 13, opacity: 0.8, paddingLeft: 36 }}>
                                 <span style={{ width: 16, opacity: 0.5 }}>{i + 1}</span>
-                                {meta?.isTime ? <span>{st.secs}s</span> : <span>{st.weight || "—"} kg × {st.reps || "—"}{st.weight && st.reps ? ` · 1RM ${estimate1RM(st.weight, st.reps)}kg` : ""}</span>}
+                                {meta?.isTime ? <span>{st.secs}s</span> : <span>{isPD(meta, st) ? (Number(st.weight) ? `PD + ${st.weight} kg` : "PD") : `${st.weight || "—"} kg`} × {st.reps || "—"}{setValid(meta, st) ? ` · 1RM ${fmt1RM(meta, setPerf(meta, st, bw))}` : ""}</span>}
                               </div>
                             ))}
                           </div>
@@ -4688,12 +5110,26 @@ function History({ history, bw, profile, routines, lifts, prs, onClear, onDelete
               <div style={{ fontWeight: 800, fontSize: 18 }}>Modifier la séance</div>
               <button style={S.btnGhost} onClick={() => setEditing(null)}>Annuler</button>
             </div>
-            <input value={editing.name || ""} onChange={(e) => setEditing({ ...editing, name: e.target.value })} placeholder="Nom de la séance" style={{ ...S.input, marginBottom: 12 }} />
+            <input value={editing.name || ""} onChange={(e) => setEditing({ ...editing, name: e.target.value })} placeholder="Nom de la séance" style={{ ...S.input, marginBottom: 10 }} />
+            <div style={{ display: "flex", gap: 8, marginBottom: 10 }}>
+              <label style={{ flex: 2, minWidth: 0 }}><span style={S.obLabel}>Date & heure</span>
+                <input type="datetime-local" value={editing._dt || ""} onChange={(e) => setEditing({ ...editing, _dt: e.target.value })} style={{ ...S.input, fontSize: 14 }} /></label>
+              <label style={{ flex: 1, minWidth: 0 }}><span style={S.obLabel}>Durée (min)</span>
+                <input inputMode="numeric" value={editing._dur || ""} onChange={(e) => /^\d*$/.test(e.target.value) && setEditing({ ...editing, _dur: e.target.value })} placeholder="—" style={{ ...S.input, fontSize: 14 }} /></label>
+            </div>
+            <label style={{ display: "block", marginBottom: 12 }}><span style={S.obLabel}>Salle</span>
+              <select value={editing.gymId || ""} onChange={(e) => setEditing({ ...editing, gymId: e.target.value || null })} style={{ ...S.input, fontSize: 14 }}>
+                <option value="">— Non renseignée —</option>
+                {editing.gymId && !gyms.some((g) => g.id === editing.gymId) && <option value={editing.gymId}>{editing.gymName || "Salle"}</option>}
+                {gyms.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
+              </select></label>
             <div style={{ display: "grid", gap: 12 }}>
               {editing.exercises.map((ex, ei) => { const meta = EX_BY_KEY[ex.key];
                 return (
                   <div key={ei} style={S.card}>
-                    <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}><MuscleIcon muscles={meta?.muscles || {}} size={28} /><span style={{ fontWeight: 700 }}>{meta?.name || ex.key}</span></div>
+                    <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}><MuscleIcon muscles={meta?.muscles || {}} size={28} /><span style={{ fontWeight: 700, flex: 1 }}>{meta?.name || ex.key}</span>
+                      {meta && !meta.isTime && (meta.bw ? <span style={{ ...S.pdBtn, ...S.pdBtnOn, cursor: "default" }}>PD</span>
+                        : <button style={{ ...S.pdBtn, ...(ex.sets.length && ex.sets.every((st) => st.pd) ? S.pdBtnOn : {}) }} onClick={() => togglePDEdit(ei)}>PD</button>)}</div>
                     <div style={{ display: "grid", gap: 6 }}>
                       {ex.sets.map((st, si) => (
                         <div key={si} style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -4702,7 +5138,8 @@ function History({ history, bw, profile, routines, lifts, prs, onClear, onDelete
                             <input inputMode="decimal" placeholder="s" value={st.secs || ""} onChange={(e) => editSet(ei, si, "secs", e.target.value)} style={S.logInput} />
                           ) : (
                             <>
-                              <input inputMode="decimal" placeholder="kg" value={st.weight || ""} onChange={(e) => editSet(ei, si, "weight", e.target.value)} style={S.logInput} />
+                              {isPD(meta, st) && <span style={S.pdTag}>PD</span>}
+                              <input inputMode="decimal" placeholder={isPD(meta, st) ? "+ lest" : "kg"} value={st.weight || ""} onChange={(e) => editSet(ei, si, "weight", e.target.value)} style={S.logInput} />
                               <span style={{ opacity: 0.4 }}>×</span>
                               <input inputMode="numeric" placeholder="reps" value={st.reps || ""} onChange={(e) => editSet(ei, si, "reps", e.target.value)} style={S.logInput} />
                             </>
@@ -4711,6 +5148,7 @@ function History({ history, bw, profile, routines, lifts, prs, onClear, onDelete
                         </div>
                       ))}
                     </div>
+                    <button style={{ ...S.btnGhost, fontSize: 12, marginTop: 8 }} onClick={() => addSetEdit(ei)}>+ série</button>
                   </div>
                 ); })}
             </div>
@@ -4806,9 +5244,9 @@ function DataTab({ profile, routines, lifts, prs, history, cardio, xp, onImportB
 
   const exportBackup = () => download("apex-sauvegarde.json", JSON.stringify({ schema: "apex.v3", exported_at: new Date().toISOString(), profile, routines, best_lifts: lifts, prs, sessions: history, cardio, xp }, null, 2), "application/json");
   const exportCSV = () => {
-    const rows = [["session_id", "date", "seance", "exercice", "muscle", "serie", "poids_kg", "reps", "secondes", "e1rm_kg"]];
+    const rows = [["session_id", "date", "seance", "exercice", "muscle", "serie", "poids_kg", "reps", "secondes", "e1rm_kg", "poids_du_corps", "salle"]];
     history.forEach((s) => s.exercises.forEach((ex) => { const meta = EX_BY_KEY[ex.key];
-      ex.sets.forEach((set, i) => rows.push([s.id, s.date, s.name || "", meta?.name || ex.key, meta?.primary || "", i + 1, set.weight || "", set.reps || "", set.secs || "", meta?.isTime ? "" : estimate1RM(set.weight, set.reps) || ""])); }));
+      ex.sets.forEach((set, i) => rows.push([s.id, s.date, s.name || "", meta?.name || ex.key, meta?.primary || "", i + 1, set.weight || "", set.reps || "", set.secs || "", meta?.isTime ? "" : Math.round(setPerf(meta, set, Number(profile?.bodyweight) || 0)) || "", isPD(meta, set) ? "PD" : "", s.gymName || ""])); }));
     download("apex-sessions.csv", rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(",")).join("\n"), "text/csv");
   };
   const readFile = (input, cb) => { const f = input.current?.files?.[0]; if (!f) return; const rd = new FileReader(); rd.onload = () => cb(rd.result); rd.readAsText(f); };
@@ -4933,35 +5371,35 @@ const S = {
   levelBadge: { width: 70, height: 70, borderRadius: 16, background: "var(--field,#0e1218)", border: "1px solid #2a3140", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", flexShrink: 0 },
   obLabel: { fontSize: 11, opacity: 0.55, display: "block", marginBottom: 5, marginTop: 2 },
   app: { maxWidth: 560, margin: "0 auto", minHeight: "100vh", background: "var(--bg,#0d1015)", color: "var(--text,#e8ecf2)", fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif", display: "flex", flexDirection: "column" },
-  header: { display: "flex", justifyContent: "space-between", alignItems: "center", padding: "18px 18px 14px", position: "sticky", top: 0, zIndex: 10, background: "var(--header-grad, linear-gradient(180deg, #0d1015 70%, rgba(13,16,21,0)))" },
-  logo: { fontSize: 24, fontWeight: 900, letterSpacing: 1 },
+  header: { display: "flex", justifyContent: "space-between", alignItems: "center", padding: "16px 18px 12px", position: "sticky", top: 0, zIndex: 10, background: "var(--header-grad, linear-gradient(180deg, #0d1015 70%, rgba(13,16,21,0)))", backdropFilter: "saturate(1.4) blur(10px)", WebkitBackdropFilter: "saturate(1.4) blur(10px)" },
+  logo: { fontSize: 24, fontWeight: 900, letterSpacing: 2.5 },
   tagline: { fontSize: 11, opacity: 0.4, letterSpacing: 1, textTransform: "uppercase" },
   bwPill: { display: "flex", alignItems: "center", gap: 6, background: "var(--ghost,#161b22)", padding: "6px 12px", borderRadius: 99, border: "1px solid #232833" },
   bwInput: { width: 48, background: "transparent", border: "none", color: "var(--text,#fff)", fontWeight: 700, fontSize: 15, textAlign: "right", outline: "none" },
-  tabs: { display: "flex", gap: 4, padding: "0 12px 8px", overflowX: "auto" },
-  tab: { flexShrink: 0, padding: "8px 14px", borderRadius: 99, border: "none", background: "transparent", color: "var(--muted-2,#8a92a0)", fontSize: 13.5, fontWeight: 600, cursor: "pointer", transition: ".2s", whiteSpace: "nowrap" },
-  tabActive: { background: "var(--accent,#e0245e)", color: "#fff" },
+  tabs: { display: "flex", gap: 2, margin: "0 14px 10px", padding: 4, overflowX: "auto", background: "var(--ghost,#1c2230)", border: "1px solid var(--card-border,#1f2530)", borderRadius: 14 },
+  tab: { flex: 1, flexShrink: 0, padding: "9px 12px", borderRadius: 10, border: "none", background: "transparent", color: "var(--muted-2,#8a92a0)", fontSize: 13.5, fontWeight: 700, cursor: "pointer", transition: "background .2s, color .2s", whiteSpace: "nowrap" },
+  tabActive: { background: "var(--card,#141921)", color: "var(--accent,#e0245e)", boxShadow: "0 1px 2px rgba(0,0,0,.08), 0 4px 12px rgba(0,0,0,.08)" },
   main: { flex: 1, padding: "8px 14px 24px" },
   resumeBar: { display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, width: "calc(100% - 28px)", margin: "0 14px 8px", padding: "11px 14px", borderRadius: 12, border: "1px solid #3a6d4e", background: "linear-gradient(90deg, rgba(46,160,90,0.22), rgba(46,160,90,0.10))", color: "#eafff1", fontWeight: 700, fontSize: 13.5, cursor: "pointer", textAlign: "left", animation: "fadeIn .3s" },
   footer: { padding: "16px 18px 28px", fontSize: 11, opacity: 0.35, lineHeight: 1.5, textAlign: "center" },
-  card: { background: "var(--card,#141921)", border: "1px solid var(--card-border,#1f2530)", borderRadius: 16, padding: 18, boxShadow: "var(--shadow,none)" },
+  card: { background: "var(--card,#141921)", border: "1px solid var(--card-border,#1f2530)", borderRadius: 20, padding: 18, boxShadow: "var(--shadow,none)" },
   heroCard: { background: "linear-gradient(135deg, #1a1f2b 0%, #141921 60%)", border: "1px solid #2a3140" },
   cardTitle: { fontWeight: 700, fontSize: 15, marginBottom: 4 },
   miniLabel: { fontSize: 11, letterSpacing: 1, opacity: 0.5, textTransform: "uppercase", fontWeight: 600 },
   muscleDot: { width: 10, height: 10, borderRadius: 99, background: "var(--accent,#e0245e)", boxShadow: "0 0 8px #e0245e" },
-  exoInner: { background: "var(--inner,#10151d)", border: "1px solid var(--card-border,#1c222d)", borderRadius: 12, padding: 12 },
+  exoInner: { background: "var(--inner,#10151d)", border: "1px solid var(--card-border,#1c222d)", borderRadius: 14, padding: 12, transition: "border-color .2s" },
   exoIcon: { width: 44, height: 44, borderRadius: 12, background: "var(--ghost,#1c2230)", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 22, color: "#ff5c8a", flexShrink: 0 },
   chip: { background: "var(--ghost,#1c2230)", padding: "4px 10px", borderRadius: 99, fontSize: 12, color: "var(--muted,#cdd4de)" },
   tipList: { margin: "8px 0 0", padding: 0, listStyle: "none", display: "grid", gap: 7 },
   tipItem: { fontSize: 13.5, lineHeight: 1.45, paddingLeft: 18, position: "relative", opacity: 0.85 },
-  input: { width: "100%", boxSizing: "border-box", background: "var(--field,#0e1218)", border: "1px solid var(--border,#2a313d)", borderRadius: 10, padding: "10px 12px", color: "var(--text,#fff)", fontSize: 15, outline: "none" },
-  logInput: { flex: 1, minWidth: 0, width: "100%", boxSizing: "border-box", background: "var(--field,#0e1218)", border: "1px solid var(--border,#2a313d)", borderRadius: 8, padding: "9px 10px", color: "var(--text,#fff)", fontSize: 15, outline: "none", textAlign: "center" },
+  input: { width: "100%", boxSizing: "border-box", background: "var(--field,#0e1218)", border: "1px solid var(--border,#2a313d)", borderRadius: 12, padding: "10px 12px", color: "var(--text,#fff)", fontSize: 15, outline: "none" },
+  logInput: { flex: 1, minWidth: 0, width: "100%", boxSizing: "border-box", background: "var(--field,#0e1218)", border: "1px solid var(--border,#2a313d)", borderRadius: 10, padding: "10px 10px", color: "var(--text,#fff)", fontSize: 15, fontWeight: 600, outline: "none", textAlign: "center", fontVariantNumeric: "tabular-nums" },
   logDone: { borderColor: "#2e7d4f", background: "var(--ok-bg,#10201a)" },
   logPR: { borderColor: "#c9a227", background: "var(--pr-bg,#1f1c10)" },
   previewBox: { marginTop: 12, background: "var(--field,#0e1218)", borderRadius: 10, padding: "10px 12px", fontSize: 13.5 },
   suggBox: { background: "var(--ok-bg,#10201a)", border: "1px solid var(--ok-border,#1d3b2c)", borderRadius: 8, padding: "8px 10px", fontSize: 12.5, color: "var(--ok-text,#8fe0b0)" },
-  btnPrimary: { background: "var(--accent,#e0245e)", color: "#fff", border: "none", borderRadius: 10, padding: "10px 18px", fontWeight: 700, fontSize: 14, cursor: "pointer", whiteSpace: "nowrap" },
-  btnGhost: { background: "var(--ghost,#1c2230)", color: "var(--muted,#cdd4de)", border: "1px solid var(--border,#2a313d)", borderRadius: 10, padding: "10px 14px", fontWeight: 600, fontSize: 13.5, cursor: "pointer", whiteSpace: "nowrap" },
+  btnPrimary: { background: "linear-gradient(135deg, var(--accent,#e0245e), var(--accent-glow,#ff5c8a))", color: "#fff", border: "none", borderRadius: 12, padding: "10px 18px", fontWeight: 800, fontSize: 14, cursor: "pointer", whiteSpace: "nowrap", boxShadow: "0 6px 18px -6px var(--accent,#e0245e)", letterSpacing: 0.2 },
+  btnGhost: { background: "var(--ghost,#1c2230)", color: "var(--muted,#cdd4de)", border: "1px solid var(--border,#2a313d)", borderRadius: 12, padding: "10px 14px", fontWeight: 600, fontSize: 13.5, cursor: "pointer", whiteSpace: "nowrap" },
   stepBtn: { width: 30, height: 30, borderRadius: 8, border: "1px solid var(--border,#2a313d)", background: "var(--ghost,#1c2230)", color: "var(--text,#fff)", fontSize: 18, fontWeight: 700, cursor: "pointer", lineHeight: 1 },
   checkBtn: { width: 34, height: 34, borderRadius: 8, border: "1px solid var(--border,#2a313d)", background: "var(--ghost,#1c2230)", color: "var(--muted-2,#4a5160)", fontSize: 16, fontWeight: 800, cursor: "pointer", flexShrink: 0 },
   checkOn: { background: "#2e7d4f", color: "#fff", borderColor: "#2e7d4f" },
@@ -4970,8 +5408,8 @@ const S = {
   goalBtn: { flex: 1, minWidth: 0, padding: "10px 6px", borderRadius: 10, border: "1px solid var(--border,#2a313d)", background: "var(--field,#0e1218)", color: "var(--muted-2,#8a92a0)", fontWeight: 600, fontSize: 13, cursor: "pointer", lineHeight: 1.2, textAlign: "center" },
   goalBtnActive: { background: "var(--accent,#e0245e)", color: "#fff", borderColor: "var(--accent,#e0245e)" },
   overlay: { position: "fixed", inset: 0, background: "rgba(6,8,12,.82)", backdropFilter: "blur(4px)", zIndex: 100, display: "flex", justifyContent: "center", alignItems: "flex-end" },
-  sheet: { width: "100%", maxWidth: 560, maxHeight: "94vh", overflowY: "auto", background: "var(--sheet,#0d1015)", borderTopLeftRadius: 22, borderTopRightRadius: 22, border: "1px solid #232833", padding: "16px 16px 28px", animation: "slideUp .28s cubic-bezier(.2,.8,.2,1)" },
-  chronoBar: { display: "flex", justifyContent: "space-between", alignItems: "center", background: "var(--card,#141921)", border: "1px solid #232833", borderRadius: 14, padding: "12px 16px", marginBottom: 12, position: "sticky", top: 0, zIndex: 5 },
+  sheet: { width: "100%", maxWidth: 560, maxHeight: "94vh", overflowY: "auto", background: "var(--sheet,#0d1015)", borderTopLeftRadius: 26, borderTopRightRadius: 26, border: "1px solid var(--card-border,#232833)", padding: "16px 16px 28px", animation: "slideUp .28s cubic-bezier(.2,.8,.2,1)" },
+  chronoBar: { display: "flex", justifyContent: "space-between", alignItems: "center", background: "var(--card,#141921)", border: "1px solid var(--card-border,#232833)", boxShadow: "var(--shadow,none)", borderRadius: 16, padding: "12px 16px", marginBottom: 12, position: "sticky", top: 0, zIndex: 5 },
   restMini: { background: "var(--ghost,#1c2230)", border: "1px solid var(--border,#2a313d)", color: "var(--muted,#cdd4de)", borderRadius: 6, padding: "2px 8px", fontSize: 11, fontWeight: 600, cursor: "pointer" },
   toast: { position: "fixed", top: 16, left: "50%", transform: "translateX(-50%)", background: "var(--card,#1a1f2b)", border: "1px solid #2a3140", color: "var(--text,#fff)", padding: "10px 18px", borderRadius: 99, fontSize: 13.5, fontWeight: 600, zIndex: 200, boxShadow: "0 8px 24px rgba(0,0,0,.4)", animation: "slideDown .25s ease" },
   moveBtn: { width: 24, height: 18, borderRadius: 5, border: "1px solid var(--border,#2a313d)", background: "var(--ghost,#1c2230)", color: "var(--muted,#cdd4de)", fontSize: 9, fontWeight: 700, cursor: "pointer", lineHeight: 1, padding: 0, display: "flex", alignItems: "center", justifyContent: "center" },
@@ -4990,6 +5428,16 @@ const S = {
   priSummary: { background: "var(--pri-bg,#1f1c10)", border: "1px solid var(--pri-border,#5a4a1a)", borderRadius: 10, padding: "10px 12px", marginBottom: 12, fontSize: 13, color: "var(--pri-text,#f4d03f)", lineHeight: 1.4 },
   starBtn: { background: "transparent", border: "none", color: "var(--muted-2,#3a3f4a)", fontSize: 20, cursor: "pointer", flexShrink: 0, lineHeight: 1, padding: 2 },
   starOn: { color: "#e8b13a" },
+  // --- nouveaux éléments : PD, records, barre de rang, salle, fin de séance ---
+  pdBtn: { display: "inline-flex", alignItems: "center", justifyContent: "center", padding: "6px 10px", borderRadius: 10, border: "1px solid var(--border,#2a313d)", background: "var(--ghost,#1c2230)", color: "var(--muted,#cdd4de)", fontSize: 11.5, fontWeight: 800, letterSpacing: 0.4, cursor: "pointer", whiteSpace: "nowrap", flexShrink: 0 },
+  pdBtnOn: { background: "rgba(56,189,248,.14)", borderColor: "#38bdf8", color: "#0ea5e9" },
+  pdTag: { display: "inline-block", padding: "1px 6px", marginRight: 6, borderRadius: 6, background: "rgba(56,189,248,.14)", color: "#0ea5e9", border: "1px solid rgba(56,189,248,.5)", fontSize: 10, fontWeight: 800, letterSpacing: 0.4, flexShrink: 0, lineHeight: 1.5 },
+  prChip: { display: "inline-flex", alignItems: "center", gap: 3, padding: "3px 8px", borderRadius: 99, background: "var(--chip-bg,rgba(255,255,255,.05))", border: "1px solid var(--card-border,#1f2530)", fontSize: 11.5, color: "var(--muted,#cdd4de)", whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums" },
+  rankBarBox: { background: "var(--chip-bg,rgba(255,255,255,.04))", border: "1px solid var(--card-border,#1f2530)", borderRadius: 12, padding: "9px 11px" },
+  track: { height: 8, background: "var(--track,#1b1f27)", borderRadius: 99, overflow: "hidden", marginTop: 6 },
+  trackFill: { height: "100%", borderRadius: 99, transition: "width .6s cubic-bezier(.2,.8,.2,1)" },
+  celebBlock: { background: "var(--inner,#10151d)", border: "1px solid var(--card-border,#1f2530)", borderRadius: 14, padding: "12px 14px" },
+  gymChip: { display: "inline-flex", alignItems: "center", gap: 4, padding: "5px 11px", borderRadius: 99, background: "var(--chip-bg,rgba(255,255,255,.05))", border: "1px solid var(--card-border,#1f2530)", fontSize: 12.5, fontWeight: 700 },
 };
 const KEYFRAMES = `
   @keyframes float { 0%,100%{transform:translateY(0)} 50%{transform:translateY(-6px)} }
@@ -5003,4 +5451,8 @@ const KEYFRAMES = `
   ::-webkit-scrollbar { height:0; width:0; }
   input::-webkit-outer-spin-button, input::-webkit-inner-spin-button { -webkit-appearance:none; margin:0; }
   ul li::before { content:"›"; position:absolute; left:4px; color:#e0245e; font-weight:700; }
+  button { transition: transform .12s ease, filter .15s ease, background .2s, color .2s; font-family: inherit; }
+  button:active:not(:disabled) { transform: scale(.97); }
+  input, select, textarea { font-family: inherit; transition: border-color .15s, box-shadow .15s; }
+  input:focus, select:focus, textarea:focus { border-color: var(--accent,#e0245e) !important; box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent,#e0245e) 18%, transparent); }
 `;
