@@ -2568,9 +2568,12 @@ function SplashScreen({ onDone }) {
 export default function App() {
   const [profile, setProfile] = useState(() => store.get(K.profile, null));
   const [onboarded, setOnboarded] = useState(() => store.get(K.onboarded, false));
-  const [tab, setTab] = useState("profil");
-  const [profilSub, setProfilSub] = useState("apercu");
+  const [tab, setTab] = useState("accueil");
+  const [profilSub, setProfilSub] = useState("rangs");
   const [seancesSub, setSeancesSub] = useState("base");
+  const [exosSub, setExosSub] = useState("catalogue");
+  const [journalSub, setJournalSub] = useState("historique");
+  const [exoDetail, setExoDetail] = useState(null); // clé de l'exo dont la fiche est ouverte
   const [lifts, setLifts] = useState(() => store.get(K.lifts, {}));
   const [prs, setPrs] = useState(() => store.get(K.prs, {}));
   const [routines, setRoutines] = useState(() => store.get(K.routines, []));
@@ -2595,7 +2598,8 @@ export default function App() {
   const [lifetimePeak, setLifetimePeak] = useState(() => Number(store.get(K.lifetime, 0)) || 0);
   const [pendingStart, setPendingStart] = useState(null); // routine en attente du choix de salle
   const [focusSessionId, setFocusSessionId] = useState(null);
-  const goToSession = (id) => { setFocusSessionId(id); setProfilSub("historique"); setTab("profil"); };
+  const goToSession = (id) => { setExoDetail(null); setFocusSessionId(id); setJournalSub("historique"); setTab("journal"); };
+  const goTo = (t, sub) => { setTab(t); if (sub) ({ seances: setSeancesSub, exos: setExosSub, journal: setJournalSub, profil: setProfilSub })[t]?.(sub); try { window.scrollTo({ top: 0 }); } catch {} };
   const [celebration, setCelebration] = useState(null);
   const [toast, setToast] = useState("");
   const [account, setAccount] = useState(null);
@@ -2718,6 +2722,11 @@ export default function App() {
 
   // Records par exo (depuis l'historique) : PR poids (avec reps) et PR reps (avec poids)
   const exStats = useMemo(() => computeExStats(history), [history]);
+  // Séances suspectes (durée > 3 h, perf inhabituelle) : { [id]: [...] }
+  const anomalies = useMemo(() => computeAllAnomalies(history, bw), [history, bw]);
+  const anomalyCount = Object.keys(anomalies).length;
+  const confirmAnomaly = (id) => setHistory((p) => p.map((s) => s.id === id ? { ...s, anomalyOk: true } : s));
+  const [pendingAnomaly, setPendingAnomaly] = useState(null); // { session, issues } en fin de séance
   // Migration douce : les séries au poids du corps comptent désormais dans les 1RM.
   // On ne fait que RELEVER les records (max), jamais les baisser.
   useEffect(() => {
@@ -2844,7 +2853,12 @@ export default function App() {
     return a !== b ? r : null;
   };
 
-  const completeSession = (session) => {
+  const completeSession = (session, skipCheck = false) => {
+    if (!skipCheck && !session.anomalyOk) {
+      const issues = sessionAnomalies(session, history, bw);
+      if (issues.length) { setPendingAnomaly({ session, issues }); return; }
+    }
+    setPendingAnomaly(null);
     const changed = sessionDiffersFromRoutine(session);
     if (changed) { setPendingFinish({ session, routine: changed }); return; }
     finalizeSession(session, false);
@@ -2918,7 +2932,7 @@ export default function App() {
         const best = bestPerfOf(ex, se.sets, bw);
         if (best > 0) { const rec = next[ex.key] || { history: [] }; next[ex.key] = { best1RM: Math.max(best, rec.best1RM || 0), history: rec.history || [] }; } }));
       return next; });
-    flash(`${sessions.length} séances importées depuis Hevy ✓`); setTab("profil"); setProfilSub("historique");
+    flash(`${sessions.length} séances importées depuis Hevy ✓`); goTo("journal", "historique");
   };
   const importRoutine = (r) => { setRoutines((prev) => [...prev, { ...r, id: uid() }]); flash("Séance importée ✓"); setTab("seances"); };
 
@@ -2974,12 +2988,6 @@ export default function App() {
         </div>
       </header>
 
-      <nav style={S.tabs}>
-        {[["profil","Profil"],["exos","Exercices"],["seances","Séances"],["nutrition","Nutrition"]].map(([k, label]) => (
-          <button key={k} onClick={() => setTab(k)} style={{ ...S.tab, ...(tab === k ? S.tabActive : {}) }}>{label}</button>
-        ))}
-      </nav>
-
       {live && !liveOpen && (
         <button onClick={() => setLiveOpen(true)} style={S.resumeBar}>
           <span style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
@@ -2991,23 +2999,36 @@ export default function App() {
       )}
 
       <main style={S.main}>
-        {tab === "profil" && <Profil sub={profilSub} setSub={setProfilSub}
-          overall={overall} muscleScores={muscleScores} loggedCount={loggedCount} history={history} cardio={cardio}
-          levelInfo={levelInfo} totalXp={totalXp} xpNow={xpNow} bw={bw} profile={profile} setProfile={setProfile}
-          lifts={lifts} prs={prs} flash={flash} account={account} setAccount={setAccount} onResetOnboarding={() => { setOnboarded(false); }}
-          focusSessionId={focusSessionId} onFocusHandled={() => setFocusSessionId(null)}
-          dataTabProps={{ profile, routines, lifts, prs, history, cardio, xp: xpRaw, onImportBackup: importBackup, onImportHevy: importHevy, onImportRoutine: importRoutine, flash,
-            onClearHistory: () => setHistory([]), onDeleteSession: deleteSession, onUpdateSession: updateSession, gyms }} />}
-        {tab === "exos" && <ExoByMuscle lifts={lifts} prs={prs} bw={bw} setBestLift={setBestLift} setPR={setPR} progressionFor={progressionFor} exoCount={exoCount} weightHistoryFor={weightHistoryFor} onGoToSession={goToSession} flash={flash} exPhotos={exPhotos} onSetPhoto={setExPhoto} />}
+        {tab === "accueil" && <Home profile={profile} overall={overall} muscleScores={muscleScores} levelInfo={levelInfo} totalXp={totalXp} xpNow={xpNow}
+          history={history} prs={prs} lifts={lifts} bw={bw} loggedCount={loggedCount} routines={routines}
+          onStart={(r) => setPendingStart(r)} goTo={goTo} anomalies={anomalies} onGoToSession={goToSession} />}
         {tab === "seances" && (editingRoutine
           ? <RoutineEditor routine={editingRoutine} onSave={saveRoutine} onCancel={() => setEditingRoutine(null)} exPhotos={exPhotos} onSetPhoto={setExPhoto} />
           : <SeancesHub sub={seancesSub} setSub={setSeancesSub} routines={routines} history={history} onImportYt={importRoutine}
               onNew={() => setEditingRoutine({ id: uid(), name: "", exercises: [] })} onEdit={setEditingRoutine} onDelete={deleteRoutine}
               onStart={(r) => setPendingStart(r)} onExport={(r) => exportRoutine(r, flash)} onAddPreset={addPreset}
               cardio={cardio} bw={bw} onAddCardio={addCardio} onClearCardio={() => setCardio([])} />)}
-        {tab === "nutrition" && <Nutrition profile={profile} setProfile={setProfile} />}
+        {tab === "exos" && <ExosHub sub={exosSub} setSub={setExosSub} onOpen={setExoDetail}
+          exoProps={{ lifts, prs, bw, exoCount, exPhotos, onSetPhoto: setExPhoto }}
+          bestProps={{ lifts, bw, muscleScores, exStats, history }} />}
+        {tab === "journal" && <Journal sub={journalSub} setSub={setJournalSub} history={history} cardio={cardio} bw={bw} profile={profile}
+          lifts={lifts} prs={prs} gyms={gyms} anomalies={anomalies} onGoToSession={goToSession} flash={flash}
+          focusSessionId={focusSessionId} onFocusHandled={() => setFocusSessionId(null)}
+          dataTabProps={{ onClearHistory: () => setHistory([]), onDeleteSession: deleteSession, onUpdateSession: updateSession, onAnomalyOk: confirmAnomaly }} />}
+        {tab === "profil" && <ProfilHub sub={profilSub} setSub={setProfilSub} profile={profile} setProfile={setProfile}
+          muscleScores={muscleScores} bw={bw} overall={overall} levelInfo={levelInfo} flash={flash}
+          account={account} setAccount={setAccount} onResetOnboarding={() => { setOnboarded(false); }}
+          dataTabProps={{ profile, routines, lifts, prs, history, cardio, xp: xpRaw, onImportBackup: importBackup, onImportHevy: importHevy, onImportRoutine: importRoutine, flash,
+            onClearHistory: () => setHistory([]), onDeleteSession: deleteSession, onUpdateSession: updateSession, onAnomalyOk: confirmAnomaly, gyms }} />}
       </main>
 
+      <BottomNav tab={tab} setTab={setTab} alerts={anomalyCount} />
+
+      {exoDetail && <ExoDetail exKey={exoDetail} history={history} lifts={lifts} prs={prs} bw={bw} exStats={exStats} anomalies={anomalies}
+        setBestLift={setBestLift} setPR={setPR} progressionFor={progressionFor} weightHistoryFor={weightHistoryFor}
+        exPhotos={exPhotos} onSetPhoto={setExPhoto} onGoToSession={goToSession} onClose={() => setExoDetail(null)} flash={flash} />}
+      {pendingAnomaly && <AnomalyModal session={pendingAnomaly.session} issues={pendingAnomaly.issues}
+        onSave={(fixed) => completeSession(fixed, true)} />}
       {pendingStart && <GymPicker gyms={gyms} routineName={pendingStart.name}
         onCancel={() => setPendingStart(null)}
         onPick={(gym) => {
@@ -3026,8 +3047,8 @@ export default function App() {
           unlockedIdx={unlockedIdx} rankDates={rankHist.dates}
           muscleScores={muscleScores} overall={overall} lifts={lifts} bw={bw} profile={profile} flash={flash} />
       )}
-      {celebration && <Celebration data={celebration} onClose={() => { setCelebration(null); setTab("profil"); setProfilSub("historique"); }} />}
-      <footer style={S.footer}>Données sur ton appareil. Pense à exporter une sauvegarde (onglet Données).</footer>
+      {celebration && <Celebration data={celebration} onClose={() => { setCelebration(null); goTo("journal", "historique"); }} />}
+      <footer style={S.footer}>Données sur ton appareil. Pense à exporter une sauvegarde (Profil › Réglages).</footer>
       </ExoCtx.Provider>
       </RankCtx.Provider>
     </div>
@@ -3337,7 +3358,7 @@ function Overview({ overall, muscleScores, loggedCount, setTab, history, levelIn
               <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 8 }}><RankBadge score={muscleScores[weakest.key]} size={40} />
                 <div><div style={{ fontWeight: 700 }}>{weakest.label}</div><div style={{ fontSize: 12, opacity: 0.6 }}>{scoreToRank(muscleScores[weakest.key]).tier.label} {scoreToRank(muscleScores[weakest.key]).sub}</div></div></div></section>
           </div>
-          {fading && <section style={{ ...S.card, borderColor: "#5a3a1a", background: "#1a140d" }}>
+          {fading && <section style={{ ...S.card, borderColor: "#d97706", background: "color-mix(in srgb, #f59e0b 10%, var(--card,#141921))" }}>
             <div style={{ fontSize: 13.5 }}>⏳ <b>{fading.label}</b> perd de l'XP — entraîne-le pour ne pas régresser.</div></section>}
           <section style={S.card}><div style={S.cardTitle}>Équilibre du physique</div><Radar scores={muscleScores} /></section>
         </>
@@ -3460,7 +3481,7 @@ function Callisthenie() {
                 <div style={{ fontWeight: 800, fontSize: 16 }}>{c.fig}</div>
                 <div style={{ fontSize: 12, opacity: 0.55 }}>{c.muscle}</div>
               </div>
-              <span style={{ fontSize: 11, fontWeight: 700, color: lvlColor[c.level], background: "#0e1218", padding: "3px 8px", borderRadius: 6 }}>{c.level}</span>
+              <span style={{ fontSize: 11, fontWeight: 700, color: lvlColor[c.level], background: "var(--inner,#0e1218)", padding: "3px 8px", borderRadius: 6 }}>{c.level}</span>
               <span style={{ opacity: 0.4, fontSize: 20, transform: isOpen ? "rotate(90deg)" : "none", transition: ".2s" }}>›</span>
             </div>
             {isOpen && (
@@ -3469,7 +3490,7 @@ function Callisthenie() {
                 <div style={S.miniLabel}>Progression (étapes)</div>
                 <div style={{ display: "grid", gap: 8, marginTop: 8 }}>
                   {c.steps.map((s, i) => (
-                    <div key={i} style={{ display: "flex", gap: 10, alignItems: "flex-start", background: "#0e1218", borderRadius: 10, padding: "10px 12px" }}>
+                    <div key={i} style={{ display: "flex", gap: 10, alignItems: "flex-start", background: "var(--inner,#0e1218)", borderRadius: 10, padding: "10px 12px" }}>
                       <div style={{ width: 22, height: 22, borderRadius: 99, background: lvlColor[c.level], color: "#0d1015", fontWeight: 800, fontSize: 12, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>{i + 1}</div>
                       <span style={{ fontSize: 13.5, lineHeight: 1.4 }}>{s}</span>
                     </div>
@@ -3609,7 +3630,8 @@ function StatsTab({ history, cardio, bw }) {
 }
 
 /* ---------------------------- CALENDRIER ----------------------------- */
-function Calendar({ history, cardio }) {
+function Calendar({ history, cardio, onGoToSession }) {
+  const [selDay, setSelDay] = useState(null);
   const [month, setMonth] = useState(() => { const d = new Date(); return { y: d.getFullYear(), m: d.getMonth() }; });
   const days = new Date(month.y, month.m + 1, 0).getDate();
   const firstDay = (new Date(month.y, month.m, 1).getDay() + 6) % 7; // lundi=0
@@ -3618,8 +3640,11 @@ function Calendar({ history, cardio }) {
     const d = new Date(e.date); if (d.getFullYear() === month.y && d.getMonth() === month.m) { const day = d.getDate(); (sessionsByDay[day] = sessionsByDay[day] || []).push(e.kind); }
   });
   const monthNames = ["Janvier","Février","Mars","Avril","Mai","Juin","Juillet","Août","Septembre","Octobre","Novembre","Décembre"];
-  const prevM = () => setMonth((p) => p.m === 0 ? { y: p.y - 1, m: 11 } : { y: p.y, m: p.m - 1 });
-  const nextM = () => setMonth((p) => p.m === 11 ? { y: p.y + 1, m: 0 } : { y: p.y, m: p.m + 1 });
+  const prevM = () => { setSelDay(null); setMonth((p) => p.m === 0 ? { y: p.y - 1, m: 11 } : { y: p.y, m: p.m - 1 }); };
+  const nextM = () => { setSelDay(null); setMonth((p) => p.m === 11 ? { y: p.y + 1, m: 0 } : { y: p.y, m: p.m + 1 }); };
+  const today = new Date(); const isToday = (d) => today.getFullYear() === month.y && today.getMonth() === month.m && today.getDate() === d;
+  const daySessions = selDay ? history.filter((s) => { const d = new Date(s.date); return d.getFullYear() === month.y && d.getMonth() === month.m && d.getDate() === selDay; }) : [];
+  const dayCardio = selDay ? cardio.filter((c) => { const d = new Date(c.date); return d.getFullYear() === month.y && d.getMonth() === month.m && d.getDate() === selDay; }) : [];
   const totalMonth = Object.keys(sessionsByDay).length;
   return (
     <div style={{ display: "grid", gap: 14 }}>
@@ -3638,7 +3663,7 @@ function Calendar({ history, cardio }) {
             const day = i + 1; const kinds = sessionsByDay[day]; const has = !!kinds;
             const muscu = kinds?.includes("muscu"); const card = kinds?.includes("cardio");
             return (
-              <div key={day} style={{ aspectRatio: "1", borderRadius: 8, background: has ? "#1a1016" : "#10151d", border: "1px solid", borderColor: has ? "#e0245e" : "#1c222d", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", fontSize: 12, position: "relative" }}>
+              <div key={day} onClick={() => setSelDay(selDay === day ? null : day)} style={{ aspectRatio: "1", borderRadius: 10, cursor: "pointer", background: selDay === day ? "var(--accent,#e0245e)" : has ? "color-mix(in srgb, var(--accent,#e0245e) 12%, var(--card,#141921))" : "var(--inner,#10151d)", color: selDay === day ? "#fff" : "inherit", border: "1px solid", borderColor: has || isToday(day) ? "var(--accent,#e0245e)" : "var(--card-border,#1c222d)", borderStyle: isToday(day) && !has ? "dashed" : "solid", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", fontSize: 12, position: "relative", transition: "background .15s" }}>
                 <span style={{ opacity: has ? 1 : 0.4, fontWeight: has ? 700 : 400 }}>{day}</span>
                 {has && <div style={{ display: "flex", gap: 2, marginTop: 2 }}>{muscu && <div style={{ width: 5, height: 5, borderRadius: 99, background: "#e0245e" }} />}{card && <div style={{ width: 5, height: 5, borderRadius: 99, background: "#5ce0e0" }} />}</div>}
               </div>
@@ -3649,6 +3674,24 @@ function Calendar({ history, cardio }) {
           <span>🔴 Muscu</span><span>🔵 Cardio</span><span>{totalMonth} jour(s) actif(s)</span>
         </div>
       </section>
+      {selDay && (
+        <section style={{ ...S.card, animation: "fadeIn .2s" }}>
+          <div style={S.cardTitle}>{new Date(month.y, month.m, selDay).toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" })}</div>
+          {!daySessions.length && !dayCardio.length && <div style={{ fontSize: 13, opacity: 0.55, marginTop: 6 }}>Repos ce jour-là 😴</div>}
+          <div style={{ display: "grid", gap: 8, marginTop: 10 }}>
+            {daySessions.map((s) => (
+              <button key={s.id} style={S.alertRow} onClick={() => onGoToSession && onGoToSession(s.id)}>
+                <span style={{ flex: 1, minWidth: 0, textAlign: "left" }}>
+                  <b>{s.name || "Séance"}</b> · {new Date(s.date).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}{s.durationSec ? ` · ${fmtDur(s.durationSec)}` : ""}
+                  <div style={{ fontSize: 11.5, opacity: 0.7, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{s.gymName ? `📍 ${s.gymName} · ` : ""}{(s.exercises || []).map((e) => EX_BY_KEY[e.key]?.name || e.key).join(", ")}</div>
+                </span>
+                <span style={{ fontWeight: 800, flexShrink: 0 }}>Voir ›</span>
+              </button>
+            ))}
+            {dayCardio.map((c) => <div key={c.id} style={{ ...S.exoInner, fontSize: 13 }}>{CARDIO_BY_KEY[c.type]?.icon || "🏃"} {CARDIO_BY_KEY[c.type]?.label || "Cardio"}{c.minutes ? ` · ${c.minutes} min` : ""}{c.kcal ? ` · ${c.kcal} kcal` : ""}</div>)}
+          </div>
+        </section>
+      )}
     </div>
   );
 }
@@ -4067,52 +4110,465 @@ function StreakBadges({ history, levelInfo, prs, lifts, bw }) {
 }
 
 
-function Profil({ sub, setSub, overall, muscleScores, loggedCount, history, cardio, levelInfo, totalXp, xpNow, bw, profile, setProfile, lifts, prs, dataTabProps, onResetOnboarding, account, setAccount, focusSessionId, onFocusHandled, flash }) {
-  const subs = [["apercu","Aperçu"],["rangs","Rangs"],["historique","Historique"],["stats","Stats"],["calendrier","Calendrier"],["mesures","Mesures"],["parametres","Paramètres"]];
+/* ========================== ANOMALIES =================================
+   Détecte les saisies probablement erronées (erreur humaine) :
+   - séance de plus de 3 h (chrono oublié) ;
+   - série très au-dessus / en-dessous de ce que la personne fait d'habitude
+     sur cet exo (charge, reps ou 1RM). Une séance confirmée (anomalyOk) n'est plus signalée. */
+const MAX_SESSION_SEC = 3 * 3600;
+const fmtDur = (sec) => { const m = Math.round((sec || 0) / 60); const h = Math.floor(m / 60); return h ? `${h} h ${String(m % 60).padStart(2, "0")}` : `${m} min`; };
+function checkSessionAgainst(session, priorByKey, bw) {
+  const out = [];
+  if ((session.durationSec || 0) > MAX_SESSION_SEC)
+    out.push({ type: "duration", msg: `Durée de ${fmtDur(session.durationSec)} — plus de 3 h, chrono oublié ?` });
+  (session.exercises || []).forEach((se) => {
+    const ex = EX_BY_KEY[se.key]; if (!ex) return;
+    const prior = (priorByKey[se.key] || []).slice(-12);
+    if (prior.length < 2) return; // pas assez d'historique pour juger
+    const bests = prior.map((p) => p.best).filter((v) => v > 0).sort((a, b) => a - b);
+    if (bests.length < 2) return;
+    const med = bests[Math.floor(bests.length / 2)], max = bests[bests.length - 1];
+    const maxW = Math.max(...prior.map((p) => p.maxW)), maxR = Math.max(...prior.map((p) => p.maxR));
+    (se.sets || []).forEach((st, si) => {
+      if (!setValid(ex, st)) return;
+      const v = setPerf(ex, st, bw), w = Number(st.weight) || 0, r = Number(st.reps) || 0;
+      let why = null;
+      if (ex.isTime) { if (v > Math.max(med * 2, max * 1.5) && v - max >= 20) why = `${v} s contre ${max} s de record`; }
+      else if (maxW > 0 && w > maxW * 1.6 && w - maxW >= 10) why = `${w} kg alors que ton max habituel est ${maxW} kg`;
+      else if (maxR > 0 && r > Math.max(maxR * 2, maxR + 10)) why = `${r} reps alors que ton max habituel est ${maxR}`;
+      else if (v > Math.max(med * 1.6, max * 1.3) && v - max >= 5) why = `1RM estimé ${Math.round(v)} kg contre ${Math.round(max)} kg de record`;
+      else if (!isPD(ex, st) && w > 0 && med >= 20 && v < med * 0.25) why = `${w} kg, très en-dessous d'habitude (faute de frappe ?)`;
+      if (why) out.push({ type: "perf", exKey: se.key, setIdx: si, msg: `${ex.name} · série ${si + 1} : ${why}` });
+    });
+  });
+  return out;
+}
+const perfSummary = (ex, sets, bw) => {
+  let maxW = 0, maxR = 0;
+  (sets || []).forEach((st) => { if (!setValid(ex, st)) return; maxW = Math.max(maxW, Number(st.weight) || 0); maxR = Math.max(maxR, Number(st.reps) || 0); });
+  return { best: bestPerfOf(ex, sets, bw), maxW, maxR };
+};
+function buildPrior(history, bw, beforeTs = Infinity, excludeId = null) {
+  const prior = {};
+  [...history].filter((h) => h.id !== excludeId && +new Date(h.date) < beforeTs)
+    .sort((a, b) => +new Date(a.date) - +new Date(b.date))
+    .forEach((h) => (h.exercises || []).forEach((se) => { const ex = EX_BY_KEY[se.key]; if (ex) (prior[se.key] = prior[se.key] || []).push(perfSummary(ex, se.sets, bw)); }));
+  return prior;
+}
+/* Anomalies d'une nouvelle séance (avant enregistrement). */
+function sessionAnomalies(session, history, bw) { return checkSessionAgainst(session, buildPrior(history, bw), bw); }
+/* Anomalies de tout l'historique : { [sessionId]: [...] } (un seul passage chronologique). */
+function computeAllAnomalies(history, bw) {
+  const res = {}, prior = {};
+  [...history].sort((a, b) => +new Date(a.date) - +new Date(b.date)).forEach((s) => {
+    if (!s.anomalyOk) { const a = checkSessionAgainst(s, prior, bw); if (a.length) res[s.id] = a; }
+    (s.exercises || []).forEach((se) => { const ex = EX_BY_KEY[se.key]; if (ex) (prior[se.key] = prior[se.key] || []).push(perfSummary(ex, se.sets, bw)); });
+  });
+  return res;
+}
+/* Fin de séance : propose de corriger les anomalies avant d'enregistrer. */
+function AnomalyModal({ session, issues, onSave }) {
+  const [draft, setDraft] = useState(() => JSON.parse(JSON.stringify(session)));
+  const [mins, setMins] = useState(() => String(Math.round((session.durationSec || 0) / 60)));
+  const edit = (ei, si, field, val) => {
+    const v = val.replace(",", "."); if (v !== "" && !/^\d*\.?\d*$/.test(v)) return;
+    setDraft((d) => ({ ...d, exercises: d.exercises.map((ex, i) => i !== ei ? ex : { ...ex, sets: ex.sets.map((st, j) => j !== si ? st : { ...st, [field]: v }) }) }));
+  };
+  const save = (confirmOk) => {
+    const out = { ...draft };
+    const m = Number(mins); if (m > 0) out.durationSec = Math.round(m * 60);
+    if (confirmOk) out.anomalyOk = true;
+    onSave(out);
+  };
+  return (
+    <div style={{ ...S.overlay, alignItems: "center", padding: 16, zIndex: 320 }}>
+      <div style={{ ...S.card, width: "100%", maxWidth: 440, maxHeight: "90vh", overflowY: "auto", animation: "popIn .25s ease" }}>
+        <div style={{ fontSize: 18, fontWeight: 800 }}>⚠️ On vérifie avant d'enregistrer ?</div>
+        <div style={{ fontSize: 13, opacity: 0.7, margin: "4px 0 12px", lineHeight: 1.45 }}>Certaines valeurs sortent de tes habitudes. Si c'est une erreur de saisie, corrige-la ici ; sinon confirme.</div>
+        <div style={{ display: "grid", gap: 10 }}>
+          {issues.map((it, k) => {
+            if (it.type === "duration") return (
+              <div key={k} style={S.anomBox}>
+                <div style={{ fontWeight: 700, fontSize: 13 }}>⏱ {it.msg}</div>
+                <label style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 8, fontSize: 13 }}>Durée réelle
+                  <input inputMode="numeric" value={mins} onChange={(e) => /^\d*$/.test(e.target.value) && setMins(e.target.value)} style={{ ...S.logInput, maxWidth: 90 }} /> min</label>
+              </div>);
+            const ei = draft.exercises.findIndex((e) => e.key === it.exKey); const ex = EX_BY_KEY[it.exKey]; const st = draft.exercises[ei]?.sets[it.setIdx];
+            if (!st) return null;
+            return (
+              <div key={k} style={S.anomBox}>
+                <div style={{ fontWeight: 700, fontSize: 13 }}>🏋️ {it.msg}</div>
+                <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 8 }}>
+                  {ex.isTime ? <input inputMode="decimal" value={st.secs || ""} onChange={(e) => edit(ei, it.setIdx, "secs", e.target.value)} style={S.logInput} placeholder="s" /> : <>
+                    {isPD(ex, st) && <span style={S.pdTag}>PD</span>}
+                    <input inputMode="decimal" value={st.weight || ""} onChange={(e) => edit(ei, it.setIdx, "weight", e.target.value)} style={S.logInput} placeholder={isPD(ex, st) ? "+ lest" : "kg"} />
+                    <span style={{ opacity: 0.4 }}>×</span>
+                    <input inputMode="numeric" value={st.reps || ""} onChange={(e) => edit(ei, it.setIdx, "reps", e.target.value)} style={S.logInput} placeholder="reps" /></>}
+                </div>
+              </div>);
+          })}
+        </div>
+        <button style={{ ...S.btnPrimary, width: "100%", padding: 13, marginTop: 14 }} onClick={() => save(false)}>Enregistrer avec mes corrections</button>
+        <button style={{ ...S.btnGhost, width: "100%", padding: 12, marginTop: 8 }} onClick={() => save(true)}>C'est correct, enregistrer tel quel</button>
+      </div>
+    </div>
+  );
+}
+
+/* ========================= NAVIGATION (refonte) =======================
+   5 onglets en bas d'écran : Accueil · Séances · Exercices · Journal · Profil.
+   Chaque onglet a au plus une barre de sous-onglets (contrôle segmenté). */
+function Seg({ items, value, onChange }) {
+  return (
+    <div style={S.seg}>
+      {items.map(([k, l]) => <button key={k} onClick={() => onChange(k)} style={{ ...S.segBtn, ...(value === k ? S.segBtnOn : {}) }}>{l}</button>)}
+    </div>
+  );
+}
+const NavIcon = ({ name, on }) => {
+  const c = on ? "var(--accent,#e0245e)" : "currentColor";
+  const p = { fill: "none", stroke: c, strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round" };
+  return (
+    <svg width="23" height="23" viewBox="0 0 24 24" aria-hidden="true">
+      {name === "accueil" && <><path {...p} d="M3 10.5 12 3l9 7.5" /><path {...p} d="M5 9.5V20h5v-6h4v6h5V9.5" /></>}
+      {name === "seances" && <><path {...p} d="M6.5 6.5v11M17.5 6.5v11M3.5 9v6M20.5 9v6M6.5 12h11" /></>}
+      {name === "exos" && <><rect {...p} x="4" y="4" width="7" height="7" rx="2" /><rect {...p} x="13" y="4" width="7" height="7" rx="2" /><rect {...p} x="4" y="13" width="7" height="7" rx="2" /><path {...p} d="M16.5 13.5v6M13.5 16.5h6" /></>}
+      {name === "journal" && <><rect {...p} x="3.5" y="5" width="17" height="15" rx="3" /><path {...p} d="M3.5 10h17M8 3v4M16 3v4" /><path {...p} d="M8 14h3M8 17h6" /></>}
+      {name === "profil" && <><circle {...p} cx="12" cy="8" r="4" /><path {...p} d="M4 20c1.5-4 4.5-6 8-6s6.5 2 8 6" /></>}
+    </svg>
+  );
+};
+function BottomNav({ tab, setTab, alerts }) {
+  const items = [["accueil", "Accueil"], ["seances", "Séances"], ["exos", "Exercices"], ["journal", "Journal"], ["profil", "Profil"]];
+  return (
+    <nav style={S.bottomNav}>
+      {items.map(([k, l]) => (
+        <button key={k} onClick={() => { setTab(k); try { window.scrollTo({ top: 0 }); } catch {} }} style={{ ...S.bottomBtn, ...(tab === k ? S.bottomBtnOn : {}) }}>
+          <span style={{ position: "relative", lineHeight: 0 }}>
+            <NavIcon name={k} on={tab === k} />
+            {k === "journal" && alerts > 0 && <span style={S.navDot}>{alerts > 9 ? "9+" : alerts}</span>}
+          </span>
+          <span>{l}</span>
+        </button>
+      ))}
+    </nav>
+  );
+}
+
+/* ------------------------------ ACCUEIL ------------------------------ */
+function Home({ profile, overall, muscleScores, levelInfo, totalXp, xpNow, history, prs, lifts, bw, loggedCount, routines, onStart, goTo, anomalies, onGoToSession }) {
+  const rk = rankProgress(overall);
+  const lastByRoutine = {}; history.forEach((s) => { if (s.routineId && !lastByRoutine[s.routineId]) lastByRoutine[s.routineId] = s.date; });
+  const quick = [...routines].sort((a, b) => +new Date(lastByRoutine[b.id] || 0) - +new Date(lastByRoutine[a.id] || 0)).slice(0, 3);
+  const alertIds = Object.keys(anomalies || {});
+  const last = history[0];
+  const weekCount = history.filter((s) => (Date.now() - +new Date(s.date)) / 864e5 <= 7).length;
   return (
     <div style={{ display: "grid", gap: 14 }}>
-      <div style={{ display: "flex", gap: 6, overflowX: "auto", paddingBottom: 4 }}>
-        {subs.map(([k, l]) => <button key={k} onClick={() => setSub(k)} style={{ ...S.subTab, ...(sub === k ? S.subTabOn : {}) }}>{l}</button>)}
-      </div>
-      {sub === "apercu" && (
-        <>
-          <section style={{ ...S.card, ...S.heroCard }}>
-            <div style={{ display: "flex", gap: 16 }}>
-              <Avatar muscleScores={muscleScores} size={150} />
-              <div style={{ flex: 1, display: "grid", gap: 8, alignContent: "start" }}>
-                <div style={{ fontWeight: 800, fontSize: 20 }}>{profile.pseudo || "Athlète"}</div>
-                <div style={{ display: "flex", alignItems: "center", gap: 8 }}><div style={S.levelBadge}><div style={{ fontSize: 9, opacity: 0.7 }}>NIV</div><div style={{ fontSize: 22, fontWeight: 900, color: "#ffb55c", lineHeight: 1 }}>{levelInfo.level}</div></div>
-                  <div style={{ flex: 1 }}><RankBadge score={overall} size={48} /></div></div>
-                <div style={{ fontSize: 11.5, opacity: 0.6 }}>{profile.height ? `${profile.height} cm · ` : ""}{bw} kg</div>
+      {/* carte héros */}
+      <section style={{ ...S.card, ...S.heroCard }}>
+        <div style={{ display: "flex", gap: 14, alignItems: "center" }}>
+          <Avatar muscleScores={muscleScores} size={120} />
+          <div style={{ flex: 1, minWidth: 0, display: "grid", gap: 8 }}>
+            <div>
+              <div style={{ fontSize: 12, opacity: 0.6 }}>Salut</div>
+              <div style={{ fontWeight: 900, fontSize: 22, lineHeight: 1.1 }}>{profile.pseudo || "Athlète"} 👋</div>
+            </div>
+            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+              <RankBadge score={overall} size={46} />
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ fontWeight: 800, color: rk.tier.glow, fontSize: 14 }}>{rk.label}</div>
+                <div style={S.track}><div style={{ ...S.trackFill, width: `${Math.round(rk.pct * 100)}%`, background: `linear-gradient(90deg, ${rk.tier.color}, ${rk.tier.glow})` }} /></div>
               </div>
             </div>
-          </section>
-          {/* rappel des rangs par muscle à côté de l'avatar */}
-          <section style={S.card}>
-            <div style={S.cardTitle}>Rangs par muscle</div>
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginTop: 10 }}>
-              {[...MUSCLES].sort((a, b) => muscleScores[b.key] - muscleScores[a.key]).map((m) => {
-                const s = muscleScores[m.key]; const { tier, sub: sb } = scoreToRank(s);
-                return (
-                  <div key={m.key} style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                    <div style={{ width: 12, height: 12, borderRadius: 3, background: s > 0 ? tier.glow : "#2a3038", flexShrink: 0 }} />
-                    <span style={{ fontSize: 12.5, flex: 1 }}>{m.label}</span>
-                    <span style={{ fontSize: 11, fontWeight: 700, color: s > 0 ? tier.glow : "#5a626e" }}>{s > 0 ? `${tier.label[0]}${sb}` : "—"}</span>
-                  </div>
-                );
-              })}
+            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+              <div style={{ ...S.levelChip }}>NIV <b style={{ fontSize: 16, color: "#ffb55c" }}>{levelInfo.level}</b></div>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ fontSize: 10.5, opacity: 0.6, fontVariantNumeric: "tabular-nums" }}>{Math.round(levelInfo.into)} / {levelInfo.need} XP</div>
+                <div style={{ ...S.track, marginTop: 3 }}><div style={{ ...S.trackFill, width: `${Math.round(levelInfo.pct * 100)}%`, background: "linear-gradient(90deg,#ffb55caa,#ffb55c)" }} /></div>
+              </div>
             </div>
-          </section>
-          <Overview overall={overall} muscleScores={muscleScores} loggedCount={loggedCount} setTab={() => setSub("rangs")} history={history} levelInfo={levelInfo} totalXp={totalXp} xpNow={xpNow} hideHero />
-          <StreakBadges history={history} levelInfo={levelInfo} prs={prs} lifts={lifts} bw={bw} />
-        </>
+          </div>
+        </div>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(3,1fr)", gap: 8, marginTop: 14 }}>
+          <div style={S.statTile}><div style={S.statVal}>{weekCount}</div><div style={S.statLbl}>séances / 7 j</div></div>
+          <div style={S.statTile}><div style={S.statVal}>{history.length}</div><div style={S.statLbl}>séances au total</div></div>
+          <div style={S.statTile}><div style={S.statVal}>{loggedCount}</div><div style={S.statLbl}>exos classés</div></div>
+        </div>
+      </section>
+
+      {/* à vérifier */}
+      {alertIds.length > 0 && (
+        <section style={{ ...S.card, ...S.alertCard }}>
+          <div style={{ fontWeight: 800, fontSize: 15 }}>⚠️ {alertIds.length} séance{alertIds.length > 1 ? "s" : ""} à vérifier</div>
+          <div style={{ fontSize: 12.5, opacity: 0.75, marginTop: 2 }}>Durée ou performance inhabituelle : peut-être une erreur de saisie.</div>
+          <div style={{ display: "grid", gap: 6, marginTop: 10 }}>
+            {alertIds.slice(0, 3).map((id) => { const s = history.find((h) => h.id === id); if (!s) return null;
+              return (
+                <button key={id} onClick={() => onGoToSession(id)} style={S.alertRow}>
+                  <span style={{ flex: 1, minWidth: 0, textAlign: "left" }}>
+                    <b>{s.name || "Séance"}</b> · {new Date(s.date).toLocaleDateString("fr-FR", { day: "numeric", month: "short" })}
+                    <div style={{ fontSize: 11.5, opacity: 0.75, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{anomalies[id][0].msg}</div>
+                  </span>
+                  <span style={{ fontWeight: 800, flexShrink: 0 }}>Vérifier ›</span>
+                </button>); })}
+            {alertIds.length > 3 && <button style={{ ...S.btnGhost, fontSize: 12.5 }} onClick={() => goTo("journal", "historique")}>Voir les {alertIds.length} séances</button>}
+          </div>
+        </section>
       )}
-      {sub === "rangs" && <RanksTab muscleScores={muscleScores} bw={bw} />}
-      {sub === "historique" && <History history={history} bw={bw} profile={profile} routines={[]} lifts={lifts} prs={prs} onClear={dataTabProps.onClearHistory} onDeleteSession={dataTabProps.onDeleteSession} onUpdateSession={dataTabProps.onUpdateSession} gyms={dataTabProps.gyms || []} focusSessionId={focusSessionId} onFocusHandled={onFocusHandled} flash={flash} />}
+
+      {/* démarrage rapide */}
+      <section style={S.card}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
+          <div style={S.cardTitle}>Démarrer une séance</div>
+          <button style={S.linkBtn} onClick={() => goTo("seances", "base")}>Toutes ›</button>
+        </div>
+        {quick.length === 0 ? (
+          <button style={{ ...S.btnPrimary, width: "100%", padding: 13 }} onClick={() => goTo("seances", "base")}>Créer ou choisir une séance</button>
+        ) : (
+          <div style={{ display: "grid", gap: 8 }}>
+            {quick.map((r) => (
+              <div key={r.id} style={{ ...S.exoInner, display: "flex", alignItems: "center", gap: 10 }}>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ fontWeight: 700, fontSize: 14 }}>{r.name || "Séance"}</div>
+                  <div style={{ fontSize: 11.5, opacity: 0.55 }}>{(r.exercises || []).length} exos{lastByRoutine[r.id] ? ` · dernière : ${new Date(lastByRoutine[r.id]).toLocaleDateString("fr-FR", { day: "numeric", month: "short" })}` : ""}</div>
+                </div>
+                <button style={S.btnPrimary} onClick={() => onStart(r)}>▶ Go</button>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      {last && (
+        <section style={S.card}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+            <div style={S.cardTitle}>Dernière séance</div>
+            <button style={S.linkBtn} onClick={() => goTo("journal", "historique")}>Journal ›</button>
+          </div>
+          <div style={{ fontSize: 13, opacity: 0.7, marginTop: 4 }}>{last.name || "Séance"} · {new Date(last.date).toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" })}{last.gymName ? ` · 📍 ${last.gymName}` : ""}</div>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 10 }}>
+            {(last.exercises || []).map((se) => <span key={se.key} style={S.prChip}>{EX_BY_KEY[se.key]?.name || se.key}</span>)}
+          </div>
+        </section>
+      )}
+
+      <section style={S.card}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+          <div style={S.cardTitle}>Rangs par muscle</div>
+          <button style={S.linkBtn} onClick={() => goTo("profil", "rangs")}>Détails ›</button>
+        </div>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginTop: 10 }}>
+          {[...MUSCLES].sort((a, b) => muscleScores[b.key] - muscleScores[a.key]).map((m) => {
+            const s = muscleScores[m.key]; const p = rankProgress(s);
+            return (
+              <div key={m.key} style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <RankBadge score={s} size={26} locked={!(s > 0)} muscleKey={m.key} />
+                <span style={{ fontSize: 12.5, flex: 1 }}>{m.label}</span>
+                <span style={{ fontSize: 11, fontWeight: 700, color: s > 0 ? p.tier.glow : "var(--muted-2,#8a92a0)" }}>{s > 0 ? `${p.tier.label[0]}${p.sub}` : "—"}</span>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+      <StreakBadges history={history} levelInfo={levelInfo} prs={prs} lifts={lifts} bw={bw} />
+    </div>
+  );
+}
+
+/* ------------------------------ JOURNAL ------------------------------ */
+function Journal({ sub, setSub, history, cardio, bw, profile, lifts, prs, gyms, dataTabProps, focusSessionId, onFocusHandled, flash, anomalies, onGoToSession }) {
+  return (
+    <div style={{ display: "grid", gap: 14 }}>
+      <Seg items={[["historique", "Historique"], ["calendrier", "Calendrier"], ["stats", "Stats"]]} value={sub} onChange={setSub} />
+      {sub === "historique" && <History history={history} bw={bw} profile={profile} routines={[]} lifts={lifts} prs={prs} gyms={gyms} anomalies={anomalies} onAnomalyOk={dataTabProps.onAnomalyOk} onClear={dataTabProps.onClearHistory} onDeleteSession={dataTabProps.onDeleteSession} onUpdateSession={dataTabProps.onUpdateSession} focusSessionId={focusSessionId} onFocusHandled={onFocusHandled} flash={flash} />}
+      {sub === "calendrier" && <Calendar history={history} cardio={cardio} onGoToSession={onGoToSession} />}
       {sub === "stats" && <StatsTab history={history} cardio={cardio} bw={bw} />}
-      {sub === "calendrier" && <Calendar history={history} cardio={cardio} />}
+    </div>
+  );
+}
+
+/* ------------------------------ PROFIL ------------------------------- */
+function ProfilHub({ sub, setSub, profile, setProfile, muscleScores, bw, overall, levelInfo, dataTabProps, onResetOnboarding, account, setAccount, flash }) {
+  const rk = rankProgress(overall);
+  return (
+    <div style={{ display: "grid", gap: 14 }}>
+      <section style={{ ...S.card, display: "flex", alignItems: "center", gap: 12, padding: 14 }}>
+        <RankBadge score={overall} size={48} />
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{ fontWeight: 800, fontSize: 17 }}>{profile.pseudo || "Athlète"}</div>
+          <div style={{ fontSize: 12, opacity: 0.6 }}>{rk.label} · Niveau {levelInfo.level}{profile.height ? ` · ${profile.height} cm` : ""}{bw ? ` · ${bw} kg` : ""}</div>
+        </div>
+      </section>
+      <Seg items={[["rangs", "Rangs"], ["mesures", "Mesures"], ["nutrition", "Nutrition"], ["parametres", "Réglages"]]} value={sub} onChange={setSub} />
+      {sub === "rangs" && <RanksTab muscleScores={muscleScores} bw={bw} />}
       {sub === "mesures" && <Measures profile={profile} setProfile={setProfile} flash={flash} />}
+      {sub === "nutrition" && <Nutrition profile={profile} setProfile={setProfile} />}
       {sub === "parametres" && <Settings profile={profile} setProfile={setProfile} dataTabProps={dataTabProps} onResetOnboarding={onResetOnboarding} account={account} setAccount={setAccount} />}
+    </div>
+  );
+}
+
+/* --------------------------- EXERCICES (hub) ------------------------- */
+function ExosHub({ sub, setSub, exoProps, bestProps, onOpen }) {
+  return (
+    <div style={{ display: "grid", gap: 14 }}>
+      <Seg items={[["catalogue", "Catalogue"], ["best", "🏆 Meilleures perfs"]]} value={sub} onChange={setSub} />
+      {sub === "catalogue" && <ExoByMuscle {...exoProps} onOpen={onOpen} />}
+      {sub === "best" && <BestPerfs {...bestProps} onOpen={onOpen} />}
+    </div>
+  );
+}
+
+/* ------------------------- MEILLEURES PERFS -------------------------- */
+function BestPerfs({ lifts, bw, muscleScores, exStats, history, onOpen }) {
+  const scored = EXERCISES.filter((e) => lifts[e.key]?.best1RM > 0).map((e) => ({ ex: e, score: perfToScore(e, lifts[e.key].best1RM, bw) })).sort((a, b) => b.score - a.score);
+  if (!scored.length) return <div style={{ ...S.card, textAlign: "center", padding: 28, opacity: 0.65 }}>Termine une séance (ou saisis une perf dans le Catalogue) pour voir tes meilleures performances ici.</div>;
+  const Row = ({ ex, score, big }) => {
+    const p = rankProgress(score); const st = exStats[ex.key];
+    return (
+      <button onClick={() => onOpen(ex.key)} style={S.bestRow}>
+        <RankBadge score={score} size={big ? 44 : 34} clickable={false} />
+        <div style={{ flex: 1, minWidth: 0, textAlign: "left" }}>
+          <div style={{ fontWeight: 700, fontSize: 14, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{ex.name}</div>
+          <div style={{ fontSize: 11.5, opacity: 0.65 }}>
+            {ex.isTime ? `${Math.round(lifts[ex.key].best1RM)} s` : st?.maxW ? `${fmtLoad(ex, st.maxW)} × ${st.maxW.reps}` : `1RM ${fmt1RM(ex, lifts[ex.key].best1RM)}`}
+            {!ex.isTime && <> · 1RM {fmt1RM(ex, lifts[ex.key].best1RM)}</>}
+          </div>
+        </div>
+        <span style={{ fontSize: 12, fontWeight: 800, color: p.tier.glow, flexShrink: 0 }}>{p.label}</span>
+        <span style={{ opacity: 0.35, fontSize: 18 }}>›</span>
+      </button>
+    );
+  };
+  return (
+    <div style={{ display: "grid", gap: 12 }}>
+      <section style={{ ...S.card, ...S.heroCard }}>
+        <div style={S.miniLabel}>Ton podium</div>
+        <div style={{ display: "grid", gap: 8, marginTop: 10 }}>
+          {scored.slice(0, 3).map((x, i) => <div key={x.ex.key} style={{ display: "flex", alignItems: "center", gap: 8 }}><span style={{ fontSize: 20, width: 26 }}>{["🥇", "🥈", "🥉"][i]}</span><div style={{ flex: 1, minWidth: 0 }}><Row {...x} big /></div></div>)}
+        </div>
+      </section>
+      {MUSCLES.map((m) => {
+        const list = scored.filter((x) => x.ex.primary === m.key).slice(0, 5);
+        if (!list.length) return null;
+        const ms = muscleScores[m.key] || 0;
+        return (
+          <section key={m.key} style={S.card}>
+            <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 10 }}>
+              <RankBadge score={ms} size={30} muscleKey={m.key} />
+              <div style={{ flex: 1, fontWeight: 800, fontSize: 16 }}>{m.label}</div>
+              <span style={{ fontSize: 12, fontWeight: 700, color: rankProgress(ms).tier.glow }}>{rankProgress(ms).label}</span>
+            </div>
+            <div style={{ display: "grid", gap: 6 }}>{list.map((x) => <Row key={x.ex.key} {...x} />)}</div>
+          </section>
+        );
+      })}
+    </div>
+  );
+}
+
+/* ---------------------------- FICHE EXO ------------------------------ */
+function ExoDetail({ exKey, history, lifts, prs, bw, exStats, anomalies, setBestLift, setPR, progressionFor, weightHistoryFor, exPhotos, onSetPhoto, onGoToSession, onClose, flash }) {
+  const ex = EX_BY_KEY[exKey];
+  const [sel, setSel] = useState(null);
+  const [manual, setManual] = useState(false);
+  if (!ex) return null;
+  const rec = lifts[exKey];
+  const st = exStats[exKey];
+  const perfs = history.filter((s) => s.exercises?.some((e) => e.key === exKey)).map((s) => {
+    const se = s.exercises.find((e) => e.key === exKey);
+    let best = 0, bestSet = null; se.sets.forEach((x) => { const v = setPerf(ex, x, bw); if (v > best) { best = v; bestSet = x; } });
+    const flagged = (anomalies[s.id] || []).some((a) => a.exKey === exKey);
+    return { id: s.id, date: s.date, gymName: s.gymName, name: s.name, sets: se.sets.filter((x) => setValid(ex, x)), best, bestSet, flagged };
+  }).filter((p) => p.sets.length);
+  const top = perfs.reduce((a, b) => (b.best > (a?.best || 0) ? b : a), null);
+  const fmtD = (d) => new Date(d).toLocaleDateString("fr-FR", { day: "numeric", month: "short", year: "numeric" });
+  const go = (id) => { onClose(); onGoToSession(id); };
+  const manualPR = Number(prs[exKey]) || 0;
+  return (
+    <div style={S.overlay} onClick={onClose}>
+      <div style={S.sheet} onClick={(e) => e.stopPropagation()}>
+        <div style={S.sheetHandle} />
+        <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 12 }}>
+          <ExoThumb exKey={exKey} photo={exPhotos && exPhotos[exKey]} size={52} editable onPhoto={onSetPhoto} />
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ fontWeight: 900, fontSize: 19, lineHeight: 1.15 }}>{ex.name}</div>
+            <div style={{ fontSize: 12, opacity: 0.6, marginTop: 2 }}>{ex.bw && <span style={S.pdTag}>PD</span>}{muscleLabel(ex.primary)}{ex.perHand ? " · charge par main" : ""}{ex.equipment ? ` · ${ex.equipment}` : ""}</div>
+          </div>
+          <button style={S.closeBtn} onClick={onClose} aria-label="Fermer">✕</button>
+        </div>
+
+        <ExoRankBar exKey={exKey} />
+
+        <div style={S.statGrid}>
+          <div style={S.statTile}><div style={S.statVal}>{st?.count || 0}×</div><div style={S.statLbl}>réalisé</div></div>
+          {ex.isTime ? <div style={S.statTile}><div style={S.statVal}>{Math.max(st?.maxS || 0, rec?.best1RM || 0) || "—"}{(st?.maxS || rec?.best1RM) ? " s" : ""}</div><div style={S.statLbl}>meilleur temps</div></div> : <>
+            <div style={S.statTile}><div style={S.statVal}>{st?.maxW ? fmtLoad(ex, st.maxW) : manualPR ? `${manualPR}kg` : "—"}</div><div style={S.statLbl}>max poids{st?.maxW ? ` · ${st.maxW.reps} reps` : ""}</div></div>
+            <div style={S.statTile}><div style={S.statVal}>{st?.maxR ? st.maxR.reps : "—"}</div><div style={S.statLbl}>max reps{st?.maxR ? ` · ${fmtLoad(ex, st.maxR)}` : ""}</div></div>
+            <div style={S.statTile}><div style={S.statVal}>{fmt1RM(ex, rec?.best1RM)}</div><div style={S.statLbl}>1RM estimé</div></div>
+          </>}
+          <div style={S.statTile}><div style={S.statVal}>{perfs[0] ? new Date(perfs[0].date).toLocaleDateString("fr-FR", { day: "numeric", month: "short" }) : "—"}</div><div style={S.statLbl}>dernière fois</div></div>
+          {manualPR > 0 && <div style={S.statTile}><div style={S.statVal}>{manualPR}kg</div><div style={S.statLbl}>PR déclaré</div></div>}
+        </div>
+
+        {top && (
+          <div style={{ ...S.bestBox, marginTop: 12 }}>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ fontSize: 11, letterSpacing: 1, textTransform: "uppercase", opacity: 0.7, fontWeight: 700 }}>🏆 Meilleure performance</div>
+              <div style={{ fontWeight: 800, fontSize: 15, marginTop: 2 }}>{fmtSet(ex, top.bestSet)}</div>
+              <div style={{ fontSize: 11.5, opacity: 0.7 }}>{fmtD(top.date)}{top.gymName ? ` · 📍 ${top.gymName}` : ""}</div>
+            </div>
+            <button style={S.btnGhost} onClick={() => go(top.id)}>✏️ Modifier</button>
+          </div>
+        )}
+
+        <div style={{ ...S.miniLabel, margin: "18px 0 8px" }}>Performances ({perfs.length}) · touche pour voir / modifier</div>
+        {perfs.length === 0 ? <div style={{ fontSize: 13, opacity: 0.55 }}>Aucune séance avec cet exercice pour l'instant.</div> : (
+          <div style={{ display: "grid", gap: 6 }}>
+            {perfs.slice(0, 60).map((p) => {
+              const open = sel === p.id;
+              return (
+                <div key={p.id} style={{ ...S.perfRow, ...(open ? S.perfRowOn : {}) }} onClick={() => setSel(open ? null : p.id)}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontWeight: 700, fontSize: 13.5 }}>{fmtSet(ex, p.bestSet)}{p.id === top?.id && " 🏆"}{p.flagged && <span style={S.warnTag}>⚠ à vérifier</span>}</div>
+                      <div style={{ fontSize: 11.5, opacity: 0.6 }}>{fmtD(p.date)} · {p.sets.length} série{p.sets.length > 1 ? "s" : ""}{p.gymName ? ` · ${p.gymName}` : ""}</div>
+                    </div>
+                    {!ex.isTime && <span style={{ fontSize: 11.5, opacity: 0.6, flexShrink: 0 }}>1RM {fmt1RM(ex, p.best)}</span>}
+                    <span style={{ opacity: 0.35, transform: open ? "rotate(90deg)" : "none", transition: ".2s" }}>›</span>
+                  </div>
+                  {open && (
+                    <div style={{ marginTop: 8 }} onClick={(e) => e.stopPropagation()}>
+                      <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>{p.sets.map((x, i) => <span key={i} style={S.prChip}>{i + 1}. {fmtSet(ex, x)}</span>)}</div>
+                      <button style={{ ...S.btnPrimary, width: "100%", marginTop: 10 }} onClick={() => go(p.id)}>✏️ Modifier cette séance</button>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        <div style={{ marginTop: 18 }}><div style={S.miniLabel}>Progression du 1RM estimé</div><div style={{ marginTop: 6 }}><ProgressChart points={progressionFor(exKey)} unit={ex.isTime ? "s" : "kg"} onGoToSession={go} /></div></div>
+        {!ex.isTime && <div style={{ marginTop: 14 }}><div style={S.miniLabel}>Charge max par séance (kg)</div><div style={{ marginTop: 6 }}><ProgressChart points={weightHistoryFor(exKey)} unit="kg" onGoToSession={go} /></div></div>}
+
+        <div style={{ marginTop: 16 }}>
+          <button style={{ ...S.btnGhost, width: "100%" }} onClick={() => setManual((v) => !v)}>{manual ? "Fermer la saisie manuelle" : "＋ Saisir une perf ou un PR à la main"}</button>
+          {manual && <div style={{ marginTop: 10 }}>
+            <ExoForm ex={ex} bw={bw} onSave={(e, w, r) => { setBestLift(exKey, e, w, r); flash("Performance enregistrée ✓"); }} />
+            <PRInput ex={ex} value={prs[exKey]} onSave={(v) => { setPR(exKey, v); flash("PR enregistré ✓"); }} />
+          </div>}
+        </div>
+
+        <div style={{ marginTop: 16 }}><div style={S.miniLabel}>Muscles ciblés</div>
+          {zoneOf(exKey) && <div style={{ ...S.zoneTag, marginTop: 6, fontSize: 12.5 }}>🎯 {zoneOf(exKey)}</div>}
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 6 }}>
+            {Object.entries(ex.muscles).sort((a, b) => b[1] - a[1]).map(([mk, w]) => <span key={mk} style={{ ...S.chip, opacity: 0.4 + w * 0.6 }}>{muscleLabel(mk)} {Math.round(w * 100)}%</span>)}
+          </div></div>
+        {ex.tips && <div style={{ marginTop: 14 }}><div style={S.miniLabel}>Conseils de forme</div><ul style={S.tipList}>{ex.tips.map((t, i) => <li key={i} style={S.tipItem}>{t}</li>)}</ul></div>}
+        {ex.yt && <a href={ex.yt} target="_blank" rel="noopener noreferrer" style={{ ...S.btnGhost, display: "block", textAlign: "center", textDecoration: "none", marginTop: 12, color: "#ff5c8a" }}>▶ Voir la technique sur YouTube</a>}
+      </div>
     </div>
   );
 }
@@ -4122,9 +4578,7 @@ function SeancesHub({ sub, setSub, routines, history, onNew, onEdit, onDelete, o
   const subs = [["base","Musculation"],["cardio","Cardio"],["callisthenie","Callisthénie"]];
   return (
     <div style={{ display: "grid", gap: 14 }}>
-      <div style={{ display: "flex", gap: 6 }}>
-        {subs.map(([k, l]) => <button key={k} onClick={() => setSub(k)} style={{ ...S.subTab, flex: 1, ...(sub === k ? S.subTabOn : {}) }}>{l}</button>)}
-      </div>
+      <Seg items={subs} value={sub} onChange={setSub} />
       {sub === "base" && <Seances routines={routines} history={history} onNew={onNew} onEdit={onEdit} onDelete={onDelete} onStart={onStart} onExport={onExport} onAddPreset={onAddPreset} onImportYt={onImportYt} />}
       {sub === "cardio" && <Cardio cardio={cardio} bw={bw} onAdd={onAddCardio} onClear={onClearCardio} />}
       {sub === "callisthenie" && <Callisthenie />}
@@ -4140,7 +4594,7 @@ function RanksTab({ muscleScores, bw }) {
   const ordered = [...MUSCLES].sort((a, b) => muscleScores[b.key] - muscleScores[a.key]);
   return (
     <div style={{ display: "grid", gap: 16 }}>
-      <section style={{ ...S.card, background: "#141a14", borderColor: "#2a3a2a" }}>
+      <section style={{ ...S.card, background: "color-mix(in srgb, #22c55e 8%, var(--card,#141921))", borderColor: "color-mix(in srgb, #22c55e 35%, transparent)" }}>
         <div style={{ fontSize: 13.5, lineHeight: 1.5 }}>
           ⚖️ Tes rangs dépendent de ta <b>force relative à ton poids de corps</b>, actuellement réglé sur <b>{bw} kg</b>.
           Si ce poids est faux, tes rangs seront faussés. Corrige-le dans <b>Profil → Paramètres</b> ou <b>Mesures</b>.
@@ -4216,7 +4670,7 @@ function Radar({ scores }) {
 }
 
 /* ---------------------------- MUSCLES --------------------------------- */
-function ExoByMuscle({ lifts, prs, bw, setBestLift, setPR, progressionFor, exoCount, weightHistoryFor, onGoToSession, flash, exPhotos, onSetPhoto }) {
+function ExoByMuscle({ lifts, prs, bw, exoCount, exPhotos, onSetPhoto, onOpen }) {
   const [openMuscle, setOpenMuscle] = useState(MUSCLES[0].key);
   const [openExo, setOpenExo] = useState(null);
   const [search, setSearch] = useState("");
@@ -4241,8 +4695,8 @@ function ExoByMuscle({ lifts, prs, bw, setBestLift, setPR, progressionFor, exoCo
     const score = rec?.best1RM ? perfToScore(ex, rec.best1RM, bw) : 0;
     const isOpen = openExo === ex.key;
     return (
-      <div key={ex.key} style={S.exoInner}>
-        <div onClick={() => setOpenExo(isOpen ? null : ex.key)} style={{ display: "flex", alignItems: "center", gap: 12, cursor: "pointer" }}>
+      <div key={ex.key} style={{ ...S.exoInner, cursor: "pointer" }}>
+        <div onClick={() => onOpen && onOpen(ex.key)} style={{ display: "flex", alignItems: "center", gap: 12, cursor: "pointer" }}>
           <ExoThumb exKey={ex.key} photo={exPhotos && exPhotos[ex.key]} size={44} editable onPhoto={onSetPhoto} />
           <div style={{ flex: 1 }}><div style={{ fontWeight: 700, fontSize: 14 }}>{ex.name}{ex.perHand ? <span style={{ fontSize: 11, opacity: 0.5, fontWeight: 500 }}> /main</span> : null}</div>
             <div style={{ fontSize: 11.5, opacity: 0.55, marginBottom: 4 }}>{ex.bw ? <span style={S.pdTag}>PD</span> : null}{rec?.best1RM ? (ex.isTime ? `Record : ${Math.round(rec.best1RM)}s` : `1RM estimé : ${fmt1RM(ex, rec.best1RM)}`) : (ex.equipment ? ex.equipment : "Aucune donnée")}{exoCount(ex.key) > 0 ? ` · fait ${exoCount(ex.key)}×` : ""}</div>
@@ -4250,23 +4704,6 @@ function ExoByMuscle({ lifts, prs, bw, setBestLift, setPR, progressionFor, exoCo
           <RankBadge score={score} size={40} locked={!rec?.best1RM} muscleKey={ex.primary} />
         </div>
         {rec?.best1RM ? <ExoRankBar exKey={ex.key} style={{ marginTop: 10 }} /> : null}
-        {isOpen && (
-          <div style={{ marginTop: 12, borderTop: "1px solid #232833", paddingTop: 12 }}>
-            <ExoForm ex={ex} bw={bw} onSave={(e, w, r) => { setBestLift(ex.key, e, w, r); flash("Performance enregistrée ✓"); }} />
-            {!rec?.best1RM && <ExoRankBar exKey={ex.key} style={{ marginTop: 12 }} />}
-            <PRInput ex={ex} value={prs[ex.key]} onSave={(v) => { setPR(ex.key, v); flash("PR enregistré ✓"); }} />
-            <div style={{ marginTop: 14 }}><div style={S.miniLabel}>Progression du 1RM estimé</div><div style={{ marginTop: 6 }}><ProgressChart points={progressionFor(ex.key)} unit={ex.isTime ? "s" : "kg"} onGoToSession={onGoToSession} /></div></div>
-            {!ex.isTime && <div style={{ marginTop: 14 }}><div style={S.miniLabel}>Charge max par séance (kg)</div><div style={{ marginTop: 6 }}><ProgressChart points={weightHistoryFor(ex.key)} unit="kg" onGoToSession={onGoToSession} /></div></div>}
-            <div style={{ marginTop: 10, fontSize: 12.5, opacity: 0.6 }}>📊 Réalisé <b>{exoCount(ex.key)}</b> fois au total.</div>
-            <div style={{ marginTop: 14 }}><div style={S.miniLabel}>Muscles ciblés</div>
-              {zoneOf(ex.key) && <div style={{ ...S.zoneTag, marginTop: 6, fontSize: 12.5 }}>🎯 Zone précise : {zoneOf(ex.key)}</div>}
-              <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 6 }}>
-                {Object.entries(ex.muscles).sort((a, b) => b[1] - a[1]).map(([mk, w]) => <span key={mk} style={{ ...S.chip, opacity: 0.4 + w * 0.6 }}>{muscleLabel(mk)} {Math.round(w * 100)}%</span>)}
-              </div></div>
-            {ex.tips && <div style={{ marginTop: 14 }}><div style={S.miniLabel}>Conseils de forme</div><ul style={S.tipList}>{ex.tips.map((t, i) => <li key={i} style={S.tipItem}>{t}</li>)}</ul></div>}
-            {ex.yt && <a href={ex.yt} target="_blank" rel="noopener noreferrer" style={{ ...S.btnGhost, display: "block", textAlign: "center", textDecoration: "none", marginTop: 12, color: "#ff5c8a" }}>▶ Voir la technique sur YouTube</a>}
-          </div>
-        )}
       </div>
     );
   };
@@ -4280,7 +4717,7 @@ function ExoByMuscle({ lifts, prs, bw, setBestLift, setPR, progressionFor, exoCo
           {MUSCLES.map((m) => (
             <button key={m.key} onClick={() => toggleFilter(m.key)} style={{ ...S.chip, cursor: "pointer", border: "1px solid", borderColor: filterMuscles.includes(m.key) ? "#e0245e" : "#2a313d", background: filterMuscles.includes(m.key) ? "#e0245e" : "#1c2230", color: filterMuscles.includes(m.key) ? "#fff" : "#cdd4de" }}>{m.label}</button>
           ))}
-          {searching && <button onClick={() => { setSearch(""); setFilterMuscles([]); }} style={{ ...S.chip, cursor: "pointer", background: "#0e1218", color: "#ff6b6b" }}>✕ Réinitialiser</button>}
+          {searching && <button onClick={() => { setSearch(""); setFilterMuscles([]); }} style={{ ...S.chip, cursor: "pointer", background: "var(--inner,#0e1218)", color: "#ff6b6b" }}>✕ Réinitialiser</button>}
         </div>
         <div style={{ fontSize: 11, opacity: 0.45, marginTop: 8 }}>{EXERCISES.length} exercices disponibles{searching ? ` · ${results.length} résultat(s)` : ""}</div>
       </section>
@@ -4353,7 +4790,7 @@ function PRInput({ ex, value, onSave }) {
   const [open, setOpen] = useState(false); const [v, setV] = useState(value ? String(value) : "");
   if (ex.isTime) return null;
   return (
-    <div style={{ marginTop: 12, background: "#0e1218", borderRadius: 10, padding: "10px 12px" }}>
+    <div style={{ marginTop: 12, background: "var(--inner,#0e1218)", borderRadius: 10, padding: "10px 12px" }}>
       <div onClick={() => setOpen(!open)} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", cursor: "pointer" }}>
         <span style={{ fontSize: 12.5, fontWeight: 600, opacity: 0.8 }}>🏆 Record personnel (PR) {value ? `: ${value} kg` : "(optionnel)"}</span>
         <span style={{ fontSize: 12, color: "#e0245e" }}>{open ? "Fermer" : value ? "Modifier" : "Ajouter"}</span>
@@ -4513,9 +4950,9 @@ function Seances({ routines, history, onNew, onEdit, onDelete, onStart, onExport
         {showPresets && (
           <div style={{ display: "grid", gap: 10, marginTop: 12 }}>
             {PRESET_ROUTINES.map((p) => (
-              <div key={p.id} style={{ ...S.exoInner, borderLeft: "3px solid #4f7bd6", background: "#0e1420" }}>
+              <div key={p.id} style={{ ...S.exoInner, borderLeft: "3px solid #4f7bd6", background: "color-mix(in srgb, #4f7bd6 8%, var(--inner,#10151d))" }}>
                 <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                  <span style={{ fontSize: 9.5, fontWeight: 800, color: "#7ea8ff", background: "#0d1424", border: "1px solid #2a3a55", padding: "2px 6px", borderRadius: 5 }}>PRÉCONSTRUITE</span>
+                  <span style={{ fontSize: 9.5, fontWeight: 800, color: "#4f7bd6", background: "rgba(79,123,214,.12)", border: "1px solid rgba(79,123,214,.4)", padding: "2px 6px", borderRadius: 5 }}>PRÉCONSTRUITE</span>
                 </div>
                 <div style={{ fontWeight: 700, fontSize: 14.5, marginTop: 6 }}>{p.name}</div>
                 <div style={{ fontSize: 12, opacity: 0.55, marginTop: 2 }}>{p.desc}</div>
@@ -4540,14 +4977,14 @@ function Seances({ routines, history, onNew, onEdit, onDelete, onStart, onExport
         const d = daysSince(r.id);
         const isReco = r.id === recommendedId;
         const recent = d != null && d <= 3;
-        const borderColor = isReco ? "#2e7d4f" : recent ? "#e0245e" : "#1f2530";
-        const bg = isReco ? "#101c14" : recent ? "#1a1016" : "#141921";
+        const borderColor = isReco ? "#22c55e" : recent ? "var(--accent,#e0245e)" : "var(--card-border,#1f2530)";
+        const bg = isReco ? "color-mix(in srgb, #22c55e 7%, var(--card,#141921))" : recent ? "color-mix(in srgb, var(--accent,#e0245e) 6%, var(--card,#141921))" : "var(--card,#141921)";
         return (
         <div key={r.id} style={{ ...S.card, borderColor, background: bg }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
             <div style={{ fontWeight: 800, fontSize: 17 }}>{r.name || "Séance sans nom"}</div>
-            {isReco ? <span style={{ fontSize: 10.5, fontWeight: 700, color: "#4ade80", background: "#0d1f14", padding: "3px 8px", borderRadius: 6, whiteSpace: "nowrap" }}>RECOMMANDÉE</span>
-              : recent ? <span style={{ fontSize: 10.5, fontWeight: 700, color: "#ff8fb0", background: "#1f0d14", padding: "3px 8px", borderRadius: 6, whiteSpace: "nowrap" }}>RÉCENTE</span> : null}
+            {isReco ? <span style={{ fontSize: 10.5, fontWeight: 700, color: "#16a34a", background: "rgba(34,197,94,.14)", padding: "3px 8px", borderRadius: 6, whiteSpace: "nowrap" }}>RECOMMANDÉE</span>
+              : recent ? <span style={{ fontSize: 10.5, fontWeight: 700, color: "#e0245e", background: "rgba(224,36,94,.12)", padding: "3px 8px", borderRadius: 6, whiteSpace: "nowrap" }}>RÉCENTE</span> : null}
           </div>
           <div style={{ fontSize: 12.5, opacity: 0.55, marginTop: 2 }}>{r.exercises.length} exercices{d != null ? ` · faite il y a ${d === 0 ? "aujourd'hui" : d === 1 ? "1 jour" : d + " jours"}` : " · jamais faite"}</div>
           <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 10 }}>{r.exercises.map((e) => <span key={e.key} style={S.chip}>{EX_BY_KEY[e.key]?.name || e.key}</span>)}</div>
@@ -5009,7 +5446,7 @@ function SessionLogger({ session, onChange, lastSessionSets, prs, muscleScores, 
 /* date ISO <-> valeur d'un <input type="datetime-local"> (heure locale) */
 const toLocalInput = (iso) => { const d = new Date(iso || Date.now()); const p = (n) => String(n).padStart(2, "0"); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`; };
 const fromLocalInput = (v) => { const d = new Date(v); return isNaN(+d) ? null : d.toISOString(); };
-function History({ history, bw, profile, routines, lifts, prs, gyms = [], onClear, onDeleteSession, onUpdateSession, focusSessionId, onFocusHandled, flash }) {
+function History({ history, bw, profile, routines, lifts, prs, gyms = [], anomalies = {}, onAnomalyOk, onClear, onDeleteSession, onUpdateSession, focusSessionId, onFocusHandled, flash }) {
   // volume : pour les séries PD, la charge = poids du corps + lest
   const volumeOf = (s) => { let v = 0; s.exercises.forEach((ex) => { const meta = EX_BY_KEY[ex.key]; ex.sets.forEach((st) => { const load = isPD(meta, st) ? (Number(bw) || 0) + (Number(st.weight) || 0) : (Number(st.weight) || 0); v += load * (Number(st.reps) || 0); }); }); return Math.round(v); };
   const prevSameName = (s, idx) => history.slice(idx + 1).find((h) => h.name === s.name && h.routineId === s.routineId);
@@ -5022,7 +5459,7 @@ function History({ history, bw, profile, routines, lifts, prs, gyms = [], onClea
   useEffect(() => {
     if (!focusSessionId) return;
     const s = history.find((h) => h.id === focusSessionId);
-    if (s) { setOpenId(focusSessionId); startEdit(s); }
+    if (s) { setOpenId(focusSessionId); startEdit(s); setTimeout(() => { try { document.getElementById(`ses-${focusSessionId}`)?.scrollIntoView({ block: "center" }); } catch {} }, 50); }
     onFocusHandled?.();
   }, [focusSessionId]);
 
@@ -5039,7 +5476,7 @@ function History({ history, bw, profile, routines, lifts, prs, gyms = [], onClea
     const dur = Number(editing._dur);
     onUpdateSession(editing.id, { name: editing.name, date, exercises: editing.exercises.map((ex) => ({ ...ex, sets: ex.sets.filter((st) => st.secs || st.reps || st.weight) })),
       gymId: editing.gymId || null, gymName: g ? g.name : (editing.gymId ? editing.gymName : ""),
-      durationSec: dur > 0 ? dur * 60 : editing.durationSec });
+      durationSec: dur > 0 ? dur * 60 : editing.durationSec, anomalyOk: false });
     setEditing(null); flash("Séance modifiée ✓");
   };
 
@@ -5054,11 +5491,22 @@ function History({ history, bw, profile, routines, lifts, prs, gyms = [], onClea
             const vol = volumeOf(s); const prev = prevSameName(s, idx); const prevVol = prev ? volumeOf(prev) : null;
             const diff = prevVol != null ? vol - prevVol : null;
             const isOpen = openId === s.id;
+            const issues = anomalies[s.id];
             return (
-              <div key={s.id} style={S.card}>
+              <div key={s.id} id={`ses-${s.id}`} style={{ ...S.card, ...(issues ? { borderColor: "#f59e0b" } : {}) }}>
+                {issues && (
+                  <div style={S.anomBox}>
+                    <div style={{ fontWeight: 800, fontSize: 12.5 }}>⚠️ Valeur{issues.length > 1 ? "s" : ""} inhabituelle{issues.length > 1 ? "s" : ""} — erreur de saisie ?</div>
+                    {issues.map((it, k) => <div key={k} style={{ fontSize: 12, marginTop: 3, opacity: 0.9 }}>• {it.msg}</div>)}
+                    <div style={{ display: "flex", gap: 6, marginTop: 8 }}>
+                      <button style={{ ...S.btnPrimary, padding: "7px 12px", fontSize: 12.5 }} onClick={() => startEdit(s)}>✏️ Corriger</button>
+                      <button style={{ ...S.btnGhost, padding: "7px 12px", fontSize: 12.5 }} onClick={() => { onAnomalyOk && onAnomalyOk(s.id); flash("Séance confirmée ✓"); }}>C'est correct</button>
+                    </div>
+                  </div>
+                )}
                 <div onClick={() => setOpenId(isOpen ? null : s.id)} style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", cursor: "pointer" }}>
                   <div><div style={{ fontWeight: 800, fontSize: 16 }}>{s.name || "Séance"}</div>
-                    <div style={{ fontSize: 12, opacity: 0.55 }}>{new Date(s.date).toLocaleDateString("fr-FR", { weekday: "short", day: "numeric", month: "short", year: "numeric" })}{" · "}{new Date(s.date).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}{s.durationSec ? ` · ${fmtTime(s.durationSec)}` : ""}{s.source === "hevy" ? " · Hevy" : ""}</div>
+                    <div style={{ fontSize: 12, opacity: 0.55 }}>{new Date(s.date).toLocaleDateString("fr-FR", { weekday: "short", day: "numeric", month: "short", year: "numeric" })}{" · "}{new Date(s.date).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}{s.durationSec ? ` · ${fmtDur(s.durationSec)}` : ""}{s.source === "hevy" ? " · Hevy" : ""}</div>
                     {s.gymName && <div style={{ fontSize: 11.5, opacity: 0.65, marginTop: 2 }}>📍 {s.gymName}</div>}</div>
                   <div style={{ textAlign: "right" }}><div style={{ fontSize: 11, opacity: 0.4 }}>Volume</div>
                     <div style={{ fontWeight: 800, color: "#ff5c8a" }}>{vol} kg</div>
@@ -5110,6 +5558,12 @@ function History({ history, bw, profile, routines, lifts, prs, gyms = [], onClea
               <div style={{ fontWeight: 800, fontSize: 18 }}>Modifier la séance</div>
               <button style={S.btnGhost} onClick={() => setEditing(null)}>Annuler</button>
             </div>
+            {anomalies[editing.id] && (
+              <div style={{ ...S.anomBox, marginBottom: 10 }}>
+                <div style={{ fontWeight: 800, fontSize: 12.5 }}>⚠️ À vérifier</div>
+                {anomalies[editing.id].map((it, k) => <div key={k} style={{ fontSize: 12, marginTop: 3 }}>• {it.msg}</div>)}
+              </div>
+            )}
             <input value={editing.name || ""} onChange={(e) => setEditing({ ...editing, name: e.target.value })} placeholder="Nom de la séance" style={{ ...S.input, marginBottom: 10 }} />
             <div style={{ display: "flex", gap: 8, marginBottom: 10 }}>
               <label style={{ flex: 2, minWidth: 0 }}><span style={S.obLabel}>Date & heure</span>
@@ -5131,9 +5585,9 @@ function History({ history, bw, profile, routines, lifts, prs, gyms = [], onClea
                       {meta && !meta.isTime && (meta.bw ? <span style={{ ...S.pdBtn, ...S.pdBtnOn, cursor: "default" }}>PD</span>
                         : <button style={{ ...S.pdBtn, ...(ex.sets.length && ex.sets.every((st) => st.pd) ? S.pdBtnOn : {}) }} onClick={() => togglePDEdit(ei)}>PD</button>)}</div>
                     <div style={{ display: "grid", gap: 6 }}>
-                      {ex.sets.map((st, si) => (
-                        <div key={si} style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                          <span style={{ width: 18, fontSize: 12, opacity: 0.5 }}>{si + 1}</span>
+                      {ex.sets.map((st, si) => { const bad = (anomalies[editing.id] || []).some((a) => a.exKey === ex.key && a.setIdx === si); return (
+                        <div key={si} style={{ display: "flex", alignItems: "center", gap: 8, ...(bad ? S.badRow : {}) }}>
+                          <span style={{ width: 18, fontSize: 12, opacity: bad ? 1 : 0.5, color: bad ? "#f59e0b" : undefined, fontWeight: bad ? 800 : 400 }}>{bad ? "⚠" : si + 1}</span>
                           {meta?.isTime ? (
                             <input inputMode="decimal" placeholder="s" value={st.secs || ""} onChange={(e) => editSet(ei, si, "secs", e.target.value)} style={S.logInput} />
                           ) : (
@@ -5146,7 +5600,7 @@ function History({ history, bw, profile, routines, lifts, prs, gyms = [], onClea
                           )}
                           <button style={{ ...S.btnGhost, color: "#ff6b6b", padding: "6px 10px" }} onClick={() => delSet(ei, si)}>×</button>
                         </div>
-                      ))}
+                      ); })}
                     </div>
                     <button style={{ ...S.btnGhost, fontSize: 12, marginTop: 8 }} onClick={() => addSetEdit(ei)}>+ série</button>
                   </div>
@@ -5207,7 +5661,7 @@ function Nutrition({ profile, setProfile }) {
           {meals.map((meal, i) => {
             const open = openMeal === i;
             return (
-              <div key={i} onClick={() => setOpenMeal(open ? null : i)} style={{ background: "#0e1218", borderRadius: 10, padding: "11px 13px", cursor: "pointer" }}>
+              <div key={i} onClick={() => setOpenMeal(open ? null : i)} style={{ background: "var(--inner,#0e1218)", borderRadius: 10, padding: "11px 13px", cursor: "pointer" }}>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
                   <span style={{ fontWeight: 700, color: "#ff8fb0", fontSize: 13.5 }}>{meal.t}</span>
                   <span style={{ fontSize: 12, opacity: 0.6 }}>{meal.kcal} kcal</span>
@@ -5216,7 +5670,7 @@ function Nutrition({ profile, setProfile }) {
                 {open ? (
                   <div style={{ marginTop: 10, display: "grid", gridTemplateColumns: "minmax(0,1fr) minmax(0,1fr) minmax(0,1fr)", gap: 8 }}>
                     {[["Protéines", meal.p, meal.p * 4, "#e0245e"], ["Glucides", meal.c, meal.c * 4, "#27a3a3"], ["Lipides", meal.f, meal.f * 9, "#c9a227"]].map(([l, g, k, c]) => (
-                      <div key={l} style={{ textAlign: "center", background: "#141921", borderRadius: 8, padding: "8px 4px" }}>
+                      <div key={l} style={{ textAlign: "center", background: "var(--card,#141921)", borderRadius: 8, padding: "8px 4px" }}>
                         <div style={{ width: 8, height: 8, borderRadius: 2, background: c, margin: "0 auto 4px" }} />
                         <div style={{ fontWeight: 800, fontSize: 16 }}>{g}g</div>
                         <div style={{ fontSize: 10, opacity: 0.5 }}>{l}</div>
@@ -5379,11 +5833,11 @@ const S = {
   tabs: { display: "flex", gap: 2, margin: "0 14px 10px", padding: 4, overflowX: "auto", background: "var(--ghost,#1c2230)", border: "1px solid var(--card-border,#1f2530)", borderRadius: 14 },
   tab: { flex: 1, flexShrink: 0, padding: "9px 12px", borderRadius: 10, border: "none", background: "transparent", color: "var(--muted-2,#8a92a0)", fontSize: 13.5, fontWeight: 700, cursor: "pointer", transition: "background .2s, color .2s", whiteSpace: "nowrap" },
   tabActive: { background: "var(--card,#141921)", color: "var(--accent,#e0245e)", boxShadow: "0 1px 2px rgba(0,0,0,.08), 0 4px 12px rgba(0,0,0,.08)" },
-  main: { flex: 1, padding: "8px 14px 24px" },
+  main: { flex: 1, padding: "6px 14px 24px" },
   resumeBar: { display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, width: "calc(100% - 28px)", margin: "0 14px 8px", padding: "11px 14px", borderRadius: 12, border: "1px solid #3a6d4e", background: "linear-gradient(90deg, rgba(46,160,90,0.22), rgba(46,160,90,0.10))", color: "#eafff1", fontWeight: 700, fontSize: 13.5, cursor: "pointer", textAlign: "left", animation: "fadeIn .3s" },
-  footer: { padding: "16px 18px 28px", fontSize: 11, opacity: 0.35, lineHeight: 1.5, textAlign: "center" },
+  footer: { padding: "16px 18px calc(96px + env(safe-area-inset-bottom))", fontSize: 11, opacity: 0.35, lineHeight: 1.5, textAlign: "center" },
   card: { background: "var(--card,#141921)", border: "1px solid var(--card-border,#1f2530)", borderRadius: 20, padding: 18, boxShadow: "var(--shadow,none)" },
-  heroCard: { background: "linear-gradient(135deg, #1a1f2b 0%, #141921 60%)", border: "1px solid #2a3140" },
+  heroCard: { background: "radial-gradient(120% 140% at 0% 0%, color-mix(in srgb, var(--accent,#e0245e) 14%, var(--card,#141921)) 0%, var(--card,#141921) 55%)", border: "1px solid var(--card-border,#2a3140)" },
   cardTitle: { fontWeight: 700, fontSize: 15, marginBottom: 4 },
   miniLabel: { fontSize: 11, letterSpacing: 1, opacity: 0.5, textTransform: "uppercase", fontWeight: 600 },
   muscleDot: { width: 10, height: 10, borderRadius: 99, background: "var(--accent,#e0245e)", boxShadow: "0 0 8px #e0245e" },
@@ -5437,6 +5891,31 @@ const S = {
   track: { height: 8, background: "var(--track,#1b1f27)", borderRadius: 99, overflow: "hidden", marginTop: 6 },
   trackFill: { height: "100%", borderRadius: 99, transition: "width .6s cubic-bezier(.2,.8,.2,1)" },
   celebBlock: { background: "var(--inner,#10151d)", border: "1px solid var(--card-border,#1f2530)", borderRadius: 14, padding: "12px 14px" },
+  // --- refonte : navigation, accueil, fiches ---
+  seg: { display: "flex", gap: 2, padding: 4, background: "var(--ghost,#1c2230)", border: "1px solid var(--card-border,#1f2530)", borderRadius: 14, overflowX: "auto" },
+  segBtn: { flex: 1, flexShrink: 0, padding: "9px 12px", borderRadius: 10, border: "none", background: "transparent", color: "var(--muted-2,#8a92a0)", fontSize: 13, fontWeight: 700, cursor: "pointer", whiteSpace: "nowrap" },
+  segBtnOn: { background: "var(--card,#141921)", color: "var(--text,#fff)", boxShadow: "0 1px 2px rgba(0,0,0,.08), 0 4px 12px rgba(0,0,0,.08)" },
+  bottomNav: { position: "fixed", bottom: 0, left: "50%", transform: "translateX(-50%)", width: "100%", maxWidth: 560, zIndex: 50, display: "flex", justifyContent: "space-around", padding: "8px 6px calc(8px + env(safe-area-inset-bottom))", background: "color-mix(in srgb, var(--card,#141921) 88%, transparent)", backdropFilter: "saturate(1.6) blur(16px)", WebkitBackdropFilter: "saturate(1.6) blur(16px)", borderTop: "1px solid var(--card-border,#1f2530)", boxSizing: "border-box" },
+  bottomBtn: { flex: 1, display: "flex", flexDirection: "column", alignItems: "center", gap: 3, background: "transparent", border: "none", color: "var(--muted-2,#8a92a0)", fontSize: 10.5, fontWeight: 700, cursor: "pointer", padding: "4px 0", borderRadius: 12 },
+  bottomBtnOn: { color: "var(--accent,#e0245e)" },
+  navDot: { position: "absolute", top: -5, right: -9, minWidth: 16, height: 16, padding: "0 4px", boxSizing: "border-box", borderRadius: 99, background: "#f59e0b", color: "#fff", fontSize: 9.5, fontWeight: 900, display: "flex", alignItems: "center", justifyContent: "center", lineHeight: 1 },
+  levelChip: { flexShrink: 0, display: "flex", alignItems: "baseline", gap: 4, padding: "4px 10px", borderRadius: 10, background: "rgba(255,181,92,.12)", border: "1px solid rgba(255,181,92,.35)", fontSize: 10, fontWeight: 800, color: "#d98a2b" },
+  statGrid: { display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 8, marginTop: 12 },
+  statTile: { background: "var(--inner,#10151d)", border: "1px solid var(--card-border,#1f2530)", borderRadius: 14, padding: "10px 8px", textAlign: "center", minWidth: 0 },
+  statVal: { fontWeight: 900, fontSize: 16, lineHeight: 1.15, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", fontVariantNumeric: "tabular-nums" },
+  statLbl: { fontSize: 10.5, opacity: 0.6, marginTop: 3, lineHeight: 1.25 },
+  alertCard: { borderColor: "#f59e0b", background: "color-mix(in srgb, #f59e0b 9%, var(--card,#141921))" },
+  alertRow: { display: "flex", alignItems: "center", gap: 10, width: "100%", padding: "10px 12px", borderRadius: 12, border: "1px solid var(--card-border,#1f2530)", background: "var(--card,#141921)", color: "var(--text,#fff)", fontSize: 13, cursor: "pointer" },
+  anomBox: { background: "color-mix(in srgb, #f59e0b 12%, var(--card,#141921))", border: "1px solid color-mix(in srgb, #f59e0b 55%, transparent)", color: "var(--text,#fff)", borderRadius: 12, padding: "10px 12px", marginBottom: 10 },
+  badRow: { background: "color-mix(in srgb, #f59e0b 12%, transparent)", borderRadius: 10, padding: 4, margin: -4 },
+  warnTag: { marginLeft: 6, padding: "1px 6px", borderRadius: 6, background: "rgba(245,158,11,.15)", color: "#d97706", fontSize: 10.5, fontWeight: 800 },
+  linkBtn: { background: "transparent", border: "none", color: "var(--accent,#e0245e)", fontWeight: 700, fontSize: 13, cursor: "pointer", padding: 4 },
+  bestRow: { display: "flex", alignItems: "center", gap: 10, width: "100%", padding: "8px 10px", borderRadius: 12, border: "1px solid var(--card-border,#1f2530)", background: "var(--inner,#10151d)", color: "var(--text,#fff)", cursor: "pointer" },
+  sheetHandle: { width: 42, height: 5, borderRadius: 99, background: "var(--border,#2a313d)", margin: "0 auto 12px" },
+  closeBtn: { width: 36, height: 36, borderRadius: 99, border: "1px solid var(--border,#2a313d)", background: "var(--ghost,#1c2230)", color: "var(--muted,#cdd4de)", fontSize: 15, fontWeight: 800, cursor: "pointer", flexShrink: 0 },
+  bestBox: { display: "flex", alignItems: "center", gap: 10, padding: "12px 14px", borderRadius: 14, background: "linear-gradient(135deg, rgba(232,177,58,.16), rgba(232,177,58,.05))", border: "1px solid rgba(232,177,58,.45)" },
+  perfRow: { padding: "10px 12px", borderRadius: 12, border: "1px solid var(--card-border,#1f2530)", background: "var(--inner,#10151d)", cursor: "pointer", transition: "border-color .15s" },
+  perfRowOn: { borderColor: "var(--accent,#e0245e)" },
   gymChip: { display: "inline-flex", alignItems: "center", gap: 4, padding: "5px 11px", borderRadius: 99, background: "var(--chip-bg,rgba(255,255,255,.05))", border: "1px solid var(--card-border,#1f2530)", fontSize: 12.5, fontWeight: 700 },
 };
 const KEYFRAMES = `
