@@ -6,6 +6,7 @@ import React, { useState, useEffect, useMemo, useRef, useContext, createContext 
 // désactivée — l'app fonctionne normalement en mode local uniquement.
 let _supabaseClient = null;
 async function getSupabase() {
+  if (typeof window !== "undefined" && window.__APEX_FAKE_SB__) return window.__APEX_FAKE_SB__; // tests automatisés uniquement
   if (_supabaseClient) return _supabaseClient;
   const url = import.meta.env.VITE_SUPABASE_URL;
   const key = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
@@ -2634,6 +2635,8 @@ export default function App() {
   const [seancesSub, setSeancesSub] = useState("base");
   const [exosSub, setExosSub] = useState("catalogue");
   const [journalSub, setJournalSub] = useState("historique");
+  const [amisSub, setAmisSub] = useState("amis");
+  const [socialCount, setSocialCount] = useState(0);
   const [exoDetail, setExoDetail] = useState(null); // clé de l'exo dont la fiche est ouverte
   const [lifts, setLifts] = useState(() => store.get(K.lifts, {}));
   const [prs, setPrs] = useState(() => store.get(K.prs, {}));
@@ -2663,10 +2666,28 @@ export default function App() {
   useEffect(() => store.set(K.goals, goals), [goals]);
   const [focusSessionId, setFocusSessionId] = useState(null);
   const goToSession = (id) => { setExoDetail(null); setFocusSessionId(id); setJournalSub("historique"); setTab("journal"); };
-  const goTo = (t, sub) => { setTab(t); if (sub) ({ seances: setSeancesSub, exos: setExosSub, journal: setJournalSub, profil: setProfilSub })[t]?.(sub); try { window.scrollTo({ top: 0 }); } catch {} };
+  const goTo = (t, sub) => { setTab(t); if (sub) ({ seances: setSeancesSub, exos: setExosSub, journal: setJournalSub, profil: setProfilSub, amis: setAmisSub })[t]?.(sub); try { window.scrollTo({ top: 0 }); } catch {} };
   const [celebration, setCelebration] = useState(null);
   const [toast, setToast] = useState("");
   const [account, setAccount] = useState(null);
+  // Session suivie pour toute l'appli (on reste connecté d'une ouverture à l'autre).
+  const [authState, setAuthState] = useState("checking"); // checking | ready | off
+  const [syncStatus, setSyncStatus] = useState("idle");   // idle | pulling | done | error
+  const [welcomeChoice, setWelcomeChoice] = useState(() => store.get("apex_welcome_choice", null));
+  const [syncRetry, setSyncRetry] = useState(0);
+  useEffect(() => {
+    let unsub = null, alive = true;
+    const t = setTimeout(() => alive && setAuthState((s) => (s === "checking" ? "off" : s)), 7000); // hors-ligne : on n'attend pas
+    getSupabase().then((client) => {
+      if (!alive) return;
+      if (!client) { setAuthState("off"); return; }
+      client.auth.getSession().then(({ data }) => { if (!alive) return; setAccount(data?.session?.user || null); setAuthState("ready"); })
+        .catch(() => alive && setAuthState("off"));
+      const { data: sub } = client.auth.onAuthStateChange((_ev, session) => { setAccount((prev) => (prev?.id === session?.user?.id ? prev : (session?.user || null))); });
+      unsub = () => sub.subscription.unsubscribe();
+    });
+    return () => { alive = false; clearTimeout(t); unsub && unsub(); };
+  }, []);
   const [showSplash, setShowSplash] = useState(true);
 
   useEffect(() => { if (profile) store.set(K.profile, profile); }, [profile]);
@@ -2698,13 +2719,15 @@ export default function App() {
   const syncReady = useRef(false);
   // À la connexion : fusion NON destructive (on n'écrase jamais du plein par du vide)
   useEffect(() => {
-    if (!account?.id) { syncReady.current = false; return; }
+    if (!account?.id) { syncReady.current = false; setSyncStatus("idle"); return; }
     let cancelled = false;
+    const localOnboarded = !!store.get(K.onboarded, false);
+    setSyncStatus("pulling");
     (async () => {
       const client = await getSupabase();
-      if (!client || cancelled) return;
+      if (!client || cancelled) { if (!cancelled) setSyncStatus("error"); return; }
       const res = await cloudSync.pull(client, account.id);
-      if (cancelled || !res.ok) { if (!res.ok) console.warn("APEX pull:", res.error?.message); return; }
+      if (cancelled || !res.ok) { if (!res.ok) { console.warn("APEX pull:", res.error?.message); setSyncStatus("error"); } return; }
 
       const localHas = bundleHasData(readLocalBundle());
       const cloudHas = bundleHasData(res.data);
@@ -2713,7 +2736,8 @@ export default function App() {
       const adoptCloud = () => {
         const changed = writeLocalBundle(res.data);
         setLocalTs(res.updatedAt || Date.now()); // évite une boucle de rechargement
-        if (changed && !sessionStorage.getItem("apex_synced_once")) {
+        // 1re connexion sur cet appareil (pas encore de profil local) : on recharge toujours.
+        if (changed && (!localOnboarded || !sessionStorage.getItem("apex_synced_once"))) {
           sessionStorage.setItem("apex_synced_once", "1");
           window.location.reload();
           return true;
@@ -2742,9 +2766,10 @@ export default function App() {
         await cloudSync.push(client, account.id);
       }
       syncReady.current = true;
+      setSyncStatus("done");
     })();
     return () => { cancelled = true; };
-  }, [account?.id]);
+  }, [account?.id, syncRetry]);
 
   // Pousse (anti-rebond) à chaque modification quand l'utilisateur est connecté
   useEffect(() => {
@@ -2855,6 +2880,29 @@ export default function App() {
     return out;
   }, [lifts, bw]);
   const overall = useMemo(() => { const v = Object.values(muscleScores).filter((x) => x > 0); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : 0; }, [muscleScores]);
+  // Résumé public (amis / classements / défis) — publié automatiquement si un pseudo public existe.
+  const myStats = useMemo(() => buildPublicStats({ history, lifts, bw, levelInfo, overall, muscleScores, exStats }), [history, lifts, bw, levelInfo.level, overall, muscleScores, exStats]);
+  useEffect(() => {
+    if (!account?.id || !profile?.publicPseudo) return;
+    const t = setTimeout(async () => {
+      try { const a = await socialApi(); if (a) await a.saveProfile({ pseudo: profile.publicPseudo, share: profile.shareStats !== false, stats: myStats }); }
+      catch (e) { console.warn("APEX profil public :", e?.message); }
+    }, 3000);
+    return () => clearTimeout(t);
+  }, [account?.id, myStats, profile?.publicPseudo, profile?.shareStats]);
+  // Pastille de l'onglet Amis : demandes reçues + invitations à des défis.
+  useEffect(() => {
+    if (!account?.id) { setSocialCount(0); return; }
+    const refresh = async () => {
+      try { const a = await socialApi(); if (!a) return; const [rows, chs] = await Promise.all([a.overview(), a.challenges()]);
+        setSocialCount(rows.filter((r) => r.status === "pending" && r.incoming).length + chs.filter((c) => c.people.some((p) => p.user_id === a.uid && p.status === "invited")).length);
+      } catch {}
+    };
+    refresh();
+    const onVis = () => document.visibilityState === "visible" && refresh();
+    document.addEventListener("visibilitychange", onVis);
+    return () => document.removeEventListener("visibilitychange", onVis);
+  }, [account?.id]);
   // --- Rangs : dates d'obtention, déverrouillage, fiche détaillée ---
   const rankHist = useMemo(() => computeRankHistory(history, bw), [history, bw]);
   const unlockedIdx = useMemo(() => {
@@ -3016,9 +3064,14 @@ export default function App() {
   // -------- écran de lancement (animation) --------
   if (showSplash) return <SplashScreen onDone={() => setShowSplash(false)} />;
 
-  // -------- onboarding (1er lancement) --------
+  // -------- 1er lancement : compte d'abord, puis questions seulement si nécessaire --------
   if (!onboarded || !profile) {
-    return <Onboarding onDone={(p) => { setProfile(p); setOnboarded(true); }} onImportHevy={(sessions) => importHevy(sessions)} />;
+    if (authState === "checking") return <FullLoader text="Chargement…" />;
+    if (account && syncStatus === "error") return <FullLoader text="Impossible de récupérer tes données (connexion ?)" onRetry={() => setSyncRetry((n) => n + 1)} onSkip={() => setSyncStatus("done")} />;
+    if (account && syncStatus !== "done") return <FullLoader text="Récupération de tes données…" />;
+    if (authState === "ready" && !account && welcomeChoice !== "local")
+      return <Welcome onLocal={() => { setWelcomeChoice("local"); store.set("apex_welcome_choice", "local"); }} />;
+    return <Onboarding account={account} onDone={(p) => { setProfile(p); setOnboarded(true); }} onImportHevy={(sessions) => importHevy(sessions)} />;
   }
 
   const rk = scoreToRank(overall);
@@ -3088,6 +3141,8 @@ export default function App() {
         {tab === "exos" && <ExosHub sub={exosSub} setSub={setExosSub} onOpen={setExoDetail}
           exoProps={{ lifts, prs, bw, exoCount, exPhotos, onSetPhoto: setExPhoto }}
           bestProps={{ lifts, bw, muscleScores, exStats, history }} />}
+        {tab === "amis" && <FriendsHub account={account} profile={profile} setProfile={setProfile} myStats={myStats} flash={flash} goTo={goTo}
+          sub={amisSub} setSub={setAmisSub} onCounts={setSocialCount} />}
         {tab === "journal" && <Journal sub={journalSub} setSub={setJournalSub} history={history} cardio={cardio} bw={bw} profile={profile}
           lifts={lifts} prs={prs} gyms={gyms} anomalies={anomalies} onGoToSession={goToSession} flash={flash} stagnation={stagnation} onOpenExo={setExoDetail}
           focusSessionId={focusSessionId} onFocusHandled={() => setFocusSessionId(null)}
@@ -3099,7 +3154,7 @@ export default function App() {
             onClearHistory: () => setHistory([]), onDeleteSession: deleteSession, onUpdateSession: updateSession, onAnomalyOk: confirmAnomaly, gyms }} />}
       </main>
 
-      <BottomNav tab={tab} setTab={setTab} alerts={anomalyCount} />
+      <BottomNav tab={tab} setTab={setTab} alerts={anomalyCount} social={socialCount} />
 
       {exoDetail && <ExoDetail exKey={exoDetail} history={history} lifts={lifts} prs={prs} bw={bw} exStats={exStats} anomalies={anomalies}
         goals={goals} onAddGoal={addGoal} onRemoveGoal={removeGoal} stagnation={stagnation}
@@ -3297,7 +3352,7 @@ function Celebration({ data, onClose }) {
 }
 
 /* ----------------------- ONBOARDING (1er lancement) ------------------- */
-function Onboarding({ onDone, onImportHevy }) {
+function Onboarding({ onDone, onImportHevy, account }) {
   const [step, setStep] = useState(0);
   const importRef = React.useRef();
   const [pendingProfile, setPendingProfile] = useState(null);
@@ -3320,6 +3375,7 @@ function Onboarding({ onDone, onImportHevy }) {
           <div style={{ opacity: 0.55, fontSize: 14 }}>Mesure ton physique, monte en rang.</div>
         </div>
 
+        {account && step === 0 && <div style={{ ...S.suggBox, marginBottom: 12, textAlign: "center" }}>✓ Connecté ({account.email}) — quelques questions pour personnaliser l'appli.</div>}
         {step === 0 && (
           <div style={{ ...S.card, display: "grid", gap: 14, animation: "fadeIn .3s" }}>
             <div style={{ fontWeight: 800, fontSize: 18 }}>Bienvenue 👋</div>
@@ -3810,94 +3866,149 @@ function Measures({ profile, setProfile, flash }) {
 }
 
 /* ------------------------- COMPTE / SYNCHRO (Supabase) ---------------- */
-function AccountBox({ account, onAccountChange }) {
-  const [status, setStatus] = useState("idle"); // idle | loading | logged | error
-  const [user, setUser] = useState(null);
+/* ========================= COMPTE / CONNEXION =========================
+   Formulaire partagé (écran d'accueil + Profil › Réglages). La session est
+   suivie au niveau de l'App : une fois connecté, on le reste à chaque ouverture. */
+const frAuthError = (m = "") => {
+  const s = String(m).toLowerCase();
+  if (s.includes("invalid login")) return "E-mail ou mot de passe incorrect.";
+  if (s.includes("already registered") || s.includes("already been registered")) return "Un compte existe déjà avec cet e-mail : connecte-toi.";
+  if (s.includes("password should be") || s.includes("at least 6")) return "Mot de passe trop court : 6 caractères minimum.";
+  if (s.includes("email not confirmed")) return "Confirme d'abord ton e-mail (clique sur le lien reçu), puis reconnecte-toi.";
+  if (s.includes("unable to validate email") || s.includes("invalid email")) return "Adresse e-mail invalide.";
+  if (s.includes("rate limit") || s.includes("too many")) return "Trop de tentatives : réessaie dans quelques minutes.";
+  if (s.includes("fetch") || s.includes("network")) return "Pas de connexion internet.";
+  return m || "Erreur inconnue.";
+};
+function AuthForm({ initialMode = "signup", onSkip, compact = false }) {
+  const [mode, setMode] = useState(initialMode); // signup | login | confirm | reset
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [mode, setMode] = useState("login"); // login | signup
-  const [msg, setMsg] = useState("");
-  const [sb, setSb] = useState(null);
+  const [show, setShow] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState(null); // { kind: "err"|"ok", text }
+  const submit = async () => {
+    setMsg(null);
+    if (!/^\S+@\S+\.\S+$/.test(email)) return setMsg({ kind: "err", text: "Adresse e-mail invalide." });
+    if (mode !== "reset" && password.length < 6) return setMsg({ kind: "err", text: "Mot de passe : 6 caractères minimum." });
+    const sb = await getSupabase(); if (!sb) return setMsg({ kind: "err", text: "Connexion indisponible pour le moment." });
+    setBusy(true);
+    try {
+      if (mode === "login") {
+        const { error } = await sb.auth.signInWithPassword({ email: email.trim(), password });
+        if (error) setMsg({ kind: "err", text: frAuthError(error.message) });
+      } else if (mode === "signup") {
+        const { data, error } = await sb.auth.signUp({ email: email.trim(), password, options: { emailRedirectTo: window.location.origin } });
+        if (error) setMsg({ kind: "err", text: frAuthError(error.message) });
+        else if (!data?.session) setMode("confirm"); // confirmation par e-mail activée dans Supabase
+      } else if (mode === "reset") {
+        const { error } = await sb.auth.resetPasswordForEmail(email.trim(), { redirectTo: window.location.origin });
+        setMsg(error ? { kind: "err", text: frAuthError(error.message) } : { kind: "ok", text: "E-mail envoyé : suis le lien pour choisir un nouveau mot de passe." });
+      }
+    } catch (e) { setMsg({ kind: "err", text: frAuthError(e?.message) }); }
+    setBusy(false);
+  };
+  const google = async () => {
+    const sb = await getSupabase(); if (!sb) return;
+    const { error } = await sb.auth.signInWithOAuth({ provider: "google", options: { redirectTo: window.location.origin } });
+    if (error) setMsg({ kind: "err", text: "Google : " + frAuthError(error.message) });
+  };
+  if (mode === "confirm") return (
+    <div style={{ display: "grid", gap: 12, textAlign: "center" }}>
+      <div style={{ fontSize: 40 }}>📧</div>
+      <div style={{ fontWeight: 800, fontSize: 17 }}>Confirme ton e-mail</div>
+      <div style={{ fontSize: 13.5, opacity: 0.75, lineHeight: 1.5 }}>On t'a envoyé un lien à <b>{email}</b>. Clique dessus, puis reviens ici pour te connecter.</div>
+      <button style={{ ...S.btnPrimary, padding: 13 }} onClick={() => { setMode("login"); setMsg(null); }}>J'ai confirmé, me connecter</button>
+      {onSkip && <button style={{ ...S.btnGhost, padding: 12 }} onClick={onSkip}>Continuer sans attendre</button>}
+      {onSkip && <div style={{ fontSize: 11.5, opacity: 0.55 }}>Tes données seront envoyées sur ton compte dès que tu te connecteras.</div>}
+    </div>
+  );
+  return (
+    <div style={{ display: "grid", gap: 10 }}>
+      {!compact && <Seg items={[["signup", "Créer un compte"], ["login", "J'ai un compte"]]} value={mode === "reset" ? "login" : mode} onChange={(m) => { setMode(m); setMsg(null); }} />}
+      <input style={S.input} type="email" inputMode="email" autoComplete="email" placeholder="E-mail" value={email} onChange={(e) => setEmail(e.target.value)} />
+      {mode !== "reset" && (
+        <div style={{ position: "relative" }}>
+          <input style={{ ...S.input, paddingRight: 70 }} type={show ? "text" : "password"} autoComplete={mode === "login" ? "current-password" : "new-password"}
+            placeholder={mode === "signup" ? "Mot de passe (6 caractères min.)" : "Mot de passe"} value={password} onChange={(e) => setPassword(e.target.value)} onKeyDown={(e) => e.key === "Enter" && submit()} />
+          <button type="button" onClick={() => setShow((v) => !v)} style={{ position: "absolute", right: 6, top: 6, bottom: 6, ...S.linkBtn, fontSize: 12.5 }}>{show ? "Masquer" : "Afficher"}</button>
+        </div>
+      )}
+      {msg && <div style={{ fontSize: 13, lineHeight: 1.45, color: msg.kind === "err" ? "#dc2626" : "#16a34a", fontWeight: 600 }}>{msg.text}</div>}
+      <button style={{ ...S.btnPrimary, padding: 14, opacity: busy ? 0.6 : 1 }} disabled={busy} onClick={submit}>
+        {busy ? "Un instant…" : mode === "login" ? "Se connecter" : mode === "signup" ? "Créer mon compte" : "Envoyer le lien"}
+      </button>
+      {mode !== "reset" && <button style={{ ...S.btnGhost, padding: 13, display: "flex", alignItems: "center", justifyContent: "center", gap: 8 }} onClick={google}>
+        <span style={{ fontWeight: 900, color: "#4285f4" }}>G</span> Continuer avec Google</button>}
+      {mode === "login" && <button style={{ ...S.linkBtn, fontSize: 12.5 }} onClick={() => { setMode("reset"); setMsg(null); }}>Mot de passe oublié ?</button>}
+      {mode === "reset" && <button style={{ ...S.linkBtn, fontSize: 12.5 }} onClick={() => { setMode("login"); setMsg(null); }}>← Retour à la connexion</button>}
+    </div>
+  );
+}
+/* Premier lancement : créer un compte, se connecter, ou continuer sans compte. */
+function Welcome({ onLocal }) {
+  const [view, setView] = useState("choose"); // choose | signup | login
+  return (
+    <div style={{ ...S.app, justifyContent: "center", padding: "0 18px" }}>
+      <style>{KEYFRAMES}</style>
+      <div style={{ maxWidth: 420, margin: "0 auto", width: "100%", padding: "calc(30px + env(safe-area-inset-top)) 0 30px" }}>
+        <div style={{ textAlign: "center", marginBottom: 22 }}>
+          <div style={{ margin: "0 auto 10px", display: "flex", justifyContent: "center", filter: "drop-shadow(0 4px 14px rgba(80,140,255,.4))" }}><ApexMark size={84} /></div>
+          <div style={{ ...S.logo, fontSize: 36, marginBottom: 6 }}><span style={{ color: "#e0245e" }}>A</span>PEX</div>
+          <div style={{ opacity: 0.6, fontSize: 14 }}>Mesure ton physique, monte en rang.</div>
+        </div>
+        {view === "choose" ? (
+          <div style={{ ...S.card, display: "grid", gap: 10, animation: "fadeIn .3s" }}>
+            <div style={{ fontWeight: 800, fontSize: 18 }}>Bienvenue 👋</div>
+            <div style={{ fontSize: 13.5, opacity: 0.7, lineHeight: 1.5, marginBottom: 4 }}>Avec un compte, tu retrouves tes séances sur tous tes appareils et tu peux défier tes amis.</div>
+            <button style={{ ...S.btnPrimary, padding: 15, fontSize: 15 }} onClick={() => setView("signup")}>Créer un compte</button>
+            <button style={{ ...S.btnGhost, padding: 14, fontSize: 14.5 }} onClick={() => setView("login")}>J'ai déjà un compte</button>
+            <button style={{ ...S.linkBtn, padding: 12, fontSize: 13.5, color: "var(--muted-2,#8a92a0)" }} onClick={onLocal}>Continuer sans compte</button>
+            <div style={{ fontSize: 11.5, opacity: 0.5, textAlign: "center", marginTop: -4 }}>Tu pourras créer un compte plus tard dans Profil › Réglages.</div>
+          </div>
+        ) : (
+          <div style={{ ...S.card, display: "grid", gap: 12, animation: "fadeIn .3s" }}>
+            <button style={{ ...S.linkBtn, justifySelf: "start", paddingLeft: 0 }} onClick={() => setView("choose")}>← Retour</button>
+            <AuthForm initialMode={view} onSkip={onLocal} />
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+function FullLoader({ text, onRetry, onSkip }) {
+  return (
+    <div style={{ ...S.app, justifyContent: "center", alignItems: "center", padding: 24, textAlign: "center" }}>
+      <style>{KEYFRAMES}</style>
+      <div style={{ animation: "float 2.4s ease-in-out infinite" }}><ApexMark size={72} /></div>
+      <div style={{ marginTop: 16, fontWeight: 700, opacity: 0.75 }}>{text}</div>
+      {onRetry && <button style={{ ...S.btnPrimary, marginTop: 16 }} onClick={onRetry}>Réessayer</button>}
+      {onSkip && <button style={{ ...S.linkBtn, marginTop: 8 }} onClick={onSkip}>Continuer quand même</button>}
+    </div>
+  );
+}
 
-  useEffect(() => {
-    getSupabase().then((client) => {
-      if (!client) { setStatus("disabled"); return; }
-      setSb(client);
-      client.auth.getSession().then(({ data }) => {
-        if (data?.session?.user) { setUser(data.session.user); setStatus("logged"); }
-        else setStatus("idle");
-      });
-      const { data: sub } = client.auth.onAuthStateChange((_ev, session) => {
-        if (session?.user) { setUser(session.user); setStatus("logged"); onAccountChange?.(session.user); }
-        else { setUser(null); setStatus("idle"); onAccountChange?.(null); }
-      });
-      return () => sub.subscription.unsubscribe();
-    });
-  }, []);
-
-  if (status === "disabled") return (
+function AccountBox({ account }) {
+  const [enabled, setEnabled] = useState(null);
+  useEffect(() => { getSupabase().then((c) => setEnabled(!!c)); }, []);
+  if (enabled === false) return (
     <section style={{ ...S.card, marginBottom: 14 }}>
       <div style={S.cardTitle}>Compte & synchronisation</div>
-      <div style={{ fontSize: 13, opacity: 0.55, marginTop: 8, lineHeight: 1.6 }}>
-        La synchro entre appareils n'est pas activée.<br />
-        Consulte le guide <strong>GUIDE_synchro_Supabase.txt</strong> fourni avec l'app pour la configurer (gratuit, ~10 min).
-      </div>
+      <div style={{ fontSize: 13, opacity: 0.6, marginTop: 8, lineHeight: 1.6 }}>La synchro entre appareils n'est pas disponible (pas de connexion ou service non configuré).</div>
     </section>
   );
-
-  if (status === "loading") return (
-    <section style={{ ...S.card, marginBottom: 14 }}>
-      <div style={{ fontSize: 13, opacity: 0.5, textAlign: "center", padding: "12px 0" }}>Connexion…</div>
-    </section>
-  );
-
-  if (status === "logged" && user) return (
+  if (account) return (
     <section style={{ ...S.card, marginBottom: 14 }}>
       <div style={S.cardTitle}>Compte & synchronisation ✓</div>
-      <div style={{ fontSize: 13, opacity: 0.7, marginTop: 6 }}>Connecté en tant que <strong>{user.email}</strong></div>
-      <div style={{ display: "flex", gap: 10, marginTop: 12 }}>
-        <button style={S.btnGhost} onClick={async () => { await sb.auth.signOut(); }}>Se déconnecter</button>
-      </div>
-      {msg && <div style={{ fontSize: 12.5, marginTop: 8, color: "#8fe0b0" }}>{msg}</div>}
+      <div style={{ fontSize: 13, opacity: 0.7, marginTop: 6 }}>Connecté en tant que <strong>{account.email}</strong>. Tes données sont synchronisées automatiquement.</div>
+      <button style={{ ...S.btnGhost, marginTop: 12 }} onClick={async () => { if (!confirm("Se déconnecter ? Tes données restent sur cet appareil.")) return; const sb = await getSupabase(); await sb?.auth.signOut(); }}>Se déconnecter</button>
     </section>
   );
-
   return (
     <section style={{ ...S.card, marginBottom: 14 }}>
       <div style={S.cardTitle}>Compte & synchronisation</div>
-      <div style={{ fontSize: 13, opacity: 0.6, marginTop: 4, marginBottom: 12, lineHeight: 1.5 }}>
-        Crée un compte gratuit pour synchroniser tes données entre appareils.
-      </div>
-      <div style={{ display: "flex", gap: 8, marginBottom: 14 }}>
-        {["login","signup"].map((m) => (
-          <button key={m} style={{ ...S.btnGhost, ...(mode===m ? { background:"#e0245e", color:"#fff", borderColor:"#e0245e" } : {}) }}
-            onClick={() => { setMode(m); setMsg(""); }}>
-            {m === "login" ? "Connexion" : "Créer un compte"}
-          </button>
-        ))}
-      </div>
-      <input style={{ ...S.input, marginBottom: 10 }} type="email" placeholder="Email" value={email} onChange={(e) => setEmail(e.target.value)} />
-      <input style={{ ...S.input, marginBottom: 12 }} type="password" placeholder="Mot de passe" value={password} onChange={(e) => setPassword(e.target.value)} />
-      <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
-        <button style={S.btnPrimary} onClick={async () => {
-          setStatus("loading"); setMsg("");
-          const { error } = mode === "login"
-            ? await sb.auth.signInWithPassword({ email, password })
-            : await sb.auth.signUp({ email, password });
-          if (error) { setMsg("Erreur : " + error.message); setStatus("idle"); }
-          else if (mode === "signup") { setMsg("Vérifie ta boîte mail pour confirmer le compte."); setStatus("idle"); }
-        }}>
-          {mode === "login" ? "Se connecter" : "S'inscrire"}
-        </button>
-        {sb && <button style={S.btnGhost} onClick={async () => {
-          setStatus("loading"); setMsg("");
-          const { error } = await sb.auth.signInWithOAuth({ provider: "google", options: { redirectTo: window.location.origin } });
-          if (error) { setMsg("Erreur Google : " + error.message); setStatus("idle"); }
-        }}>
-          Continuer avec Google
-        </button>}
-      </div>
-      {msg && <div style={{ fontSize: 12.5, marginTop: 10, color: "#8fe0b0", lineHeight: 1.5 }}>{msg}</div>}
+      <div style={{ fontSize: 13, opacity: 0.65, margin: "4px 0 12px", lineHeight: 1.5 }}>Crée un compte gratuit pour retrouver tes données sur tous tes appareils et ajouter des amis. Tes données actuelles seront envoyées sur le compte.</div>
+      <AuthForm initialMode="signup" />
     </section>
   );
 }
@@ -3921,7 +4032,7 @@ function Settings({ profile, setProfile, dataTabProps, onResetOnboarding, accoun
   };
   return (
     <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 12 }}>
-      <AccountBox account={account} onAccountChange={setAccount} />
+      <AccountBox account={account} />
       <section style={S.card}>
         <div style={S.cardTitle}>Mon profil</div>
         <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 10, marginTop: 10 }}>
@@ -4538,6 +4649,476 @@ function AnomalyModal({ session, issues, history, onSave }) {
     </div>
   );
 }
+/* ====================== AMIS, CLASSEMENTS, DÉFIS =======================
+   Données publiques (table profiles.stats) = un RÉSUMÉ, jamais l'historique :
+   niveau, rangs (général / muscles / exos), records, et totaux par jour
+   (volume, séances, séries) + meilleur 1RM par exo et par jour, sur 120 jours. */
+const SOCIAL_DAYS = 120;
+const dayKey = (d) => { const x = new Date(d); const p = (n) => String(n).padStart(2, "0"); return `${x.getFullYear()}-${p(x.getMonth() + 1)}-${p(x.getDate())}`; };
+function buildPublicStats({ history, lifts, bw, levelInfo, overall, muscleScores, exStats }) {
+  const since = Date.now() - SOCIAL_DAYS * 864e5;
+  const days = {}, exd = {};
+  history.forEach((s) => {
+    const t = +new Date(s.date); if (t < since) return; const k = dayKey(t);
+    const d = days[k] || (days[k] = [0, 0, 0]); d[1] += 1;
+    (s.exercises || []).forEach((se) => { const ex = EX_BY_KEY[se.key]; if (!ex) return;
+      se.sets.forEach((st) => { if (!setValid(ex, st)) return; d[2] += 1; const load = isPD(ex, st) ? (bw || 0) + (Number(st.weight) || 0) : Number(st.weight) || 0; d[0] += Math.round(load * (Number(st.reps) || 0)); });
+      const b = bestPerfOf(ex, se.sets, bw); if (b > 0) { const arr = exd[se.key] || (exd[se.key] = {}); arr[k] = Math.max(arr[k] || 0, Math.round(b * 10) / 10); }
+    });
+  });
+  const ex = {};
+  Object.entries(lifts).forEach(([key, rec]) => {
+    const e = EX_BY_KEY[key]; if (!e || !rec?.best1RM) return;
+    const st = exStats[key];
+    ex[key] = { s: Math.round(perfToScore(e, rec.best1RM, bw) * 1000) / 1000, b: Math.round(rec.best1RM * 10) / 10,
+      ...(st?.maxW ? { w: st.maxW.weight, r: st.maxW.reps } : {}), ...(st?.maxS ? { t: st.maxS } : {}) };
+  });
+  const mus = {}; MUSCLES.forEach((m) => { if (muscleScores[m.key] > 0) mus[m.key] = Math.round(muscleScores[m.key] * 1000) / 1000; });
+  return { v: 1, level: levelInfo.level, overall: Math.round(overall * 1000) / 1000, mus, ex, days, exd, n: history.length, at: Date.now() };
+}
+/* Valeur d'un participant pour un défi, à partir de ses stats publiques. */
+function challengeScore(ch, stats) {
+  if (!stats) return null;
+  const inRange = (k) => k >= ch.start_at && k <= ch.end_at;
+  if (ch.metric === "e1rm") { const m = stats.exd?.[ch.ex_key] || {}; return Object.entries(m).reduce((a, [k, v]) => inRange(k) ? Math.max(a, v) : a, 0); }
+  const idx = { volume: 0, sessions: 1, sets: 2 }[ch.metric];
+  return Object.entries(stats.days || {}).reduce((a, [k, v]) => inRange(k) ? a + (v[idx] || 0) : a, 0);
+}
+const METRICS = {
+  volume: { label: "Le plus de volume", icon: "🏋️", fmt: (v) => `${Math.round(v).toLocaleString("fr-FR")} kg` },
+  sessions: { label: "Le plus de séances", icon: "📅", fmt: (v) => `${v} séance${v > 1 ? "s" : ""}` },
+  sets: { label: "Le plus de séries", icon: "🔁", fmt: (v) => `${v} série${v > 1 ? "s" : ""}` },
+  e1rm: { label: "Meilleur 1RM sur un exo", icon: "🏆", fmt: (v, ch) => v ? fmt1RM(EX_BY_KEY[ch.ex_key], v) : "—" },
+};
+
+/* ---- Accès aux données (Supabase). En test : window.__APEX_SOCIAL__ fournit une version factice. ---- */
+async function socialApi() {
+  if (typeof window !== "undefined" && window.__APEX_SOCIAL__) return window.__APEX_SOCIAL__;
+  const sb = await getSupabase(); if (!sb) return null;
+  const { data: { session } = {} } = await sb.auth.getSession(); const uid = session?.user?.id; if (!uid) return null;
+  const chk = ({ data, error }) => { if (error) throw error; return data; };
+  return {
+    uid,
+    myProfile: async () => chk(await sb.from("profiles").select("pseudo, share").eq("id", uid).maybeSingle()),
+    saveProfile: async ({ pseudo, share, stats }) => chk(await sb.from("profiles").upsert({ id: uid, pseudo, share, stats, updated_at: new Date().toISOString() })),
+    search: async (q) => chk(await sb.rpc("search_profiles", { q })) || [],
+    overview: async () => chk(await sb.rpc("friends_overview")) || [],
+    request: async (other) => chk(await sb.from("friendships").insert({ requester: uid, addressee: other })),
+    accept: async (fid) => chk(await sb.from("friendships").update({ status: "accepted" }).eq("id", fid)),
+    remove: async (fid) => chk(await sb.from("friendships").delete().eq("id", fid)),
+    challenges: async () => {
+      const list = chk(await sb.from("challenges").select("*").order("end_at", { ascending: false })) || [];
+      return Promise.all(list.map(async (c) => ({ ...c, people: chk(await sb.rpc("challenge_people", { cid: c.id })) || [] })));
+    },
+    createChallenge: async (c, invite) => {
+      const row = chk(await sb.from("challenges").insert({ ...c, owner: uid }).select().single());
+      chk(await sb.from("challenge_members").insert({ challenge_id: row.id, user_id: uid, status: "joined" }));
+      if (invite.length) chk(await sb.from("challenge_members").insert(invite.map((u) => ({ challenge_id: row.id, user_id: u, status: "invited" }))));
+      return row;
+    },
+    join: async (cid) => chk(await sb.from("challenge_members").update({ status: "joined" }).eq("challenge_id", cid).eq("user_id", uid)),
+    leave: async (cid) => chk(await sb.from("challenge_members").delete().eq("challenge_id", cid).eq("user_id", uid)),
+    deleteChallenge: async (cid) => chk(await sb.from("challenges").delete().eq("id", cid)),
+  };
+}
+const cleanPseudo = (s) => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/\s+/g, "_").replace(/[^A-Za-z0-9_.-]/g, "").slice(0, 20);
+const socialErr = (e) => { const m = String(e?.message || e || ""); if (e?.code === "23505" || /duplicate|unique/i.test(m)) return "Ce pseudo est déjà pris, choisis-en un autre."; if (/pseudo_format/.test(m)) return "Pseudo : 3 à 20 caractères, lettres, chiffres, _ . -"; if (/fetch|network/i.test(m)) return "Pas de connexion internet."; if (/relation .* does not exist|function .* does not exist|schema cache/i.test(m)) return "Les amis ne sont pas encore activés : colle le fichier supabase_amis.sql dans Supabase (SQL Editor)."; return m || "Erreur."; };
+
+function FriendsHub({ account, profile, setProfile, myStats, flash, goTo, sub, setSub, onCounts }) {
+  const [api, setApi] = useState(null);
+  const [state, setState] = useState({ loading: true, me: null, rows: [], challenges: [], error: null });
+  const [compare, setCompare] = useState(null);   // ligne d'ami à comparer
+  const [chOpen, setChOpen] = useState(null);     // défi ouvert
+  const [creating, setCreating] = useState(false);
+  const load = async (a = api) => {
+    if (!a) return;
+    try {
+      const [me, rows, challenges] = await Promise.all([a.myProfile(), a.overview(), a.challenges()]);
+      setState({ loading: false, me, rows, challenges, error: null });
+      if (me && (profile.publicPseudo !== me.pseudo || (profile.shareStats !== false) !== me.share)) setProfile((p) => ({ ...p, publicPseudo: me.pseudo, shareStats: me.share }));
+      onCounts && onCounts(rows.filter((r) => r.status === "pending" && r.incoming).length + challenges.filter((c) => c.people.some((p) => p.user_id === a.uid && p.status === "invited")).length);
+    } catch (e) { setState((s) => ({ ...s, loading: false, error: socialErr(e) })); }
+  };
+  useEffect(() => { if (!account) return; socialApi().then((a) => { setApi(a); if (a) load(a); else setState((s) => ({ ...s, loading: false })); }); }, [account?.id]);
+
+  if (!account) return (
+    <section style={{ ...S.card, textAlign: "center", display: "grid", gap: 10, padding: 22 }}>
+      <div style={{ fontSize: 40 }}>👥</div>
+      <div style={{ fontWeight: 800, fontSize: 17 }}>Entraîne-toi avec tes amis</div>
+      <div style={{ fontSize: 13.5, opacity: 0.7, lineHeight: 1.5 }}>Compare tes rangs, grimpe dans le classement et lance des défis. Il faut un compte (gratuit).</div>
+      <button style={{ ...S.btnPrimary, padding: 14 }} onClick={() => goTo("profil", "parametres")}>Créer un compte / Se connecter</button>
+    </section>
+  );
+  if (state.loading) return <div style={{ ...S.card, textAlign: "center", opacity: 0.6 }}>Chargement…</div>;
+  if (state.error && !state.me) return <div style={{ ...S.card, ...S.anomBox }}>⚠️ {state.error}<button style={{ ...S.btnGhost, display: "block", marginTop: 10 }} onClick={() => { setState((s) => ({ ...s, loading: true })); load(); }}>Réessayer</button></div>;
+  if (!state.me) return <PseudoSetup api={api} profile={profile} setProfile={setProfile} myStats={myStats} flash={flash} onDone={() => load()} />;
+
+  const me = { user_id: api.uid, pseudo: state.me.pseudo, stats: myStats, isMe: true };
+  const friends = state.rows.filter((r) => r.status === "accepted").map((r) => ({ ...r, user_id: r.other_id }));
+  const incoming = state.rows.filter((r) => r.status === "pending" && r.incoming);
+  const outgoing = state.rows.filter((r) => r.status === "pending" && !r.incoming);
+  const act = async (fn, okMsg) => { try { await fn(); okMsg && flash(okMsg); await load(); } catch (e) { flash(socialErr(e)); } };
+
+  return (
+    <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 12 }}>
+      <Seg items={[["amis", `Amis${incoming.length ? ` (${incoming.length})` : ""}`], ["classement", "Classement"], ["defis", "Défis"]]} value={sub} onChange={setSub} />
+      {sub === "amis" && <FriendsList api={api} me={state.me} profile={profile} setProfile={setProfile} friends={friends} incoming={incoming} outgoing={outgoing} rows={state.rows} act={act} onCompare={setCompare} flash={flash} reload={load} myStats={myStats} />}
+      {sub === "classement" && <Leaderboard me={me} friends={friends} onCompare={setCompare} goAmis={() => setSub("amis")} />}
+      {sub === "defis" && <Challenges api={api} challenges={state.challenges} friends={friends} me={me} act={act} onOpen={setChOpen} onCreate={() => setCreating(true)} />}
+      {compare && <CompareSheet me={me} friend={compare} onClose={() => setCompare(null)} onRemove={() => { if (confirm(`Retirer ${compare.pseudo} de tes amis ?`)) { act(() => api.remove(compare.friendship_id), "Ami retiré"); setCompare(null); } }} />}
+      {chOpen && <ChallengeSheet ch={state.challenges.find((c) => c.id === chOpen)} me={me} api={api} act={act} onClose={() => setChOpen(null)} />}
+      {creating && <ChallengeCreate friends={friends} onClose={() => setCreating(false)} onCreate={(c, inv) => act(async () => { await api.createChallenge(c, inv); setCreating(false); }, "Défi lancé 🔥")} />}
+    </div>
+  );
+}
+
+function PseudoSetup({ api, profile, setProfile, myStats, flash, onDone }) {
+  const [pseudo, setPseudo] = useState(() => cleanPseudo(profile.publicPseudo || profile.pseudo));
+  const [share, setShare] = useState(profile.shareStats !== false);
+  const [err, setErr] = useState(""); const [busy, setBusy] = useState(false);
+  const save = async () => {
+    const p = cleanPseudo(pseudo); setPseudo(p);
+    if (p.length < 3) return setErr("Au moins 3 caractères (lettres, chiffres, _ . -).");
+    setBusy(true); setErr("");
+    try { await api.saveProfile({ pseudo: p, share, stats: myStats }); setProfile((pr) => ({ ...pr, publicPseudo: p, shareStats: share })); flash("Profil public créé ✓"); onDone(); }
+    catch (e) { setErr(socialErr(e)); }
+    setBusy(false);
+  };
+  return (
+    <section style={{ ...S.card, display: "grid", gap: 12 }}>
+      <div style={{ fontSize: 34, textAlign: "center" }}>👥</div>
+      <div style={{ fontWeight: 800, fontSize: 17, textAlign: "center" }}>Choisis ton pseudo public</div>
+      <div style={{ fontSize: 13, opacity: 0.7, lineHeight: 1.5, textAlign: "center" }}>C'est avec lui que tes amis te trouveront.</div>
+      <input style={S.input} value={pseudo} maxLength={20} autoCapitalize="none" autoCorrect="off" onChange={(e) => setPseudo(cleanPseudo(e.target.value))} placeholder="ex. nave_92" />
+      <ShareToggle share={share} setShare={setShare} />
+      {err && <div style={{ color: "#dc2626", fontSize: 13, fontWeight: 600 }}>{err}</div>}
+      <button style={{ ...S.btnPrimary, padding: 14, opacity: busy ? 0.6 : 1 }} disabled={busy} onClick={save}>{busy ? "Un instant…" : "Valider"}</button>
+    </section>
+  );
+}
+function ShareToggle({ share, setShare }) {
+  return (
+    <button onClick={() => setShare(!share)} style={{ ...S.exoInner, display: "flex", alignItems: "center", gap: 10, textAlign: "left", cursor: "pointer", color: "inherit", width: "100%" }}>
+      <span style={{ ...S.switch, ...(share ? S.switchOn : {}) }}><span style={{ ...S.switchKnob, ...(share ? S.switchKnobOn : {}) }} /></span>
+      <span style={{ flex: 1, minWidth: 0, fontSize: 13, lineHeight: 1.4 }}><b>Partager mes stats avec mes amis</b><br /><span style={{ opacity: 0.65 }}>Rangs, records, niveau et totaux. Jamais ton historique détaillé, tes mesures ni tes photos.</span></span>
+    </button>
+  );
+}
+
+function FriendsList({ api, me, profile, setProfile, friends, incoming, outgoing, rows, act, onCompare, flash, reload, myStats }) {
+  const [q, setQ] = useState(""); const [res, setRes] = useState([]); const [searching, setSearching] = useState(false);
+  const [editMe, setEditMe] = useState(false);
+  useEffect(() => {
+    const c = cleanPseudo(q); if (c.length < 2) { setRes([]); return; }
+    setSearching(true); const t = setTimeout(async () => { try { setRes(await api.search(c)); } catch { setRes([]); } setSearching(false); }, 300);
+    return () => clearTimeout(t);
+  }, [q]);
+  const relation = (id) => rows.find((r) => r.other_id === id);
+  return (
+    <>
+      <section style={{ ...S.card, padding: 14, display: "flex", alignItems: "center", gap: 10 }}>
+        <RankBadge score={myStats.overall} size={40} clickable={false} />
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{ fontWeight: 800, fontSize: 15 }}>@{me.pseudo}</div>
+          <div style={{ fontSize: 12, opacity: 0.6 }}>{me.share ? "Stats partagées avec tes amis" : "Stats masquées (pseudo seulement)"}</div>
+        </div>
+        <button style={S.iconBtn} onClick={() => setEditMe((v) => !v)} aria-label="Modifier mon profil public">✏️</button>
+      </section>
+      {editMe && <MeEditor api={api} me={me} myStats={myStats} setProfile={setProfile} flash={flash} onDone={() => { setEditMe(false); reload(); }} />}
+
+      <section style={S.card}>
+        <div style={S.cardTitle}>Ajouter un ami</div>
+        <input style={{ ...S.input, marginTop: 8 }} value={q} onChange={(e) => setQ(e.target.value)} placeholder="🔍 Pseudo (2 lettres min.)" autoCapitalize="none" autoCorrect="off" />
+        {cleanPseudo(q).length >= 2 && (
+          <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 6, marginTop: 8 }}>
+            {searching ? <div style={{ fontSize: 13, opacity: 0.5 }}>Recherche…</div> : res.length === 0 ? <div style={{ fontSize: 13, opacity: 0.55 }}>Aucun pseudo trouvé.</div> :
+              res.map((p) => { const rel = relation(p.id); return (
+                <div key={p.id} style={{ ...S.exoInner, display: "flex", alignItems: "center", gap: 10, padding: "8px 10px" }}>
+                  <span style={{ flex: 1, minWidth: 0, fontWeight: 700 }}>@{p.pseudo}</span>
+                  {!rel ? <button style={{ ...S.btnPrimary, padding: "8px 14px" }} onClick={() => act(() => api.request(p.id), `Demande envoyée à @${p.pseudo}`)}>Ajouter</button>
+                    : <span style={{ fontSize: 12.5, opacity: 0.6, fontWeight: 700 }}>{rel.status === "accepted" ? "Ami ✓" : rel.incoming ? "T'a invité" : "Demande envoyée"}</span>}
+                </div>); })}
+          </div>
+        )}
+      </section>
+
+      {incoming.length > 0 && (
+        <section style={{ ...S.card, ...S.alertCard }}>
+          <div style={S.cardTitle}>Demandes reçues ({incoming.length})</div>
+          <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 6, marginTop: 8 }}>
+            {incoming.map((r) => (
+              <div key={r.friendship_id} style={{ ...S.exoInner, display: "flex", alignItems: "center", gap: 8, padding: "8px 10px" }}>
+                <span style={{ flex: 1, minWidth: 0, fontWeight: 700 }}>@{r.pseudo}</span>
+                <button style={{ ...S.btnPrimary, padding: "8px 12px" }} onClick={() => act(() => api.accept(r.friendship_id), `@${r.pseudo} est ton ami 🎉`)}>Accepter</button>
+                <button style={{ ...S.btnGhost, padding: "8px 10px" }} onClick={() => act(() => api.remove(r.friendship_id))}>Refuser</button>
+              </div>))}
+          </div>
+        </section>
+      )}
+
+      <section style={S.card}>
+        <div style={S.cardTitle}>Mes amis ({friends.length})</div>
+        {friends.length === 0 ? <div style={{ fontSize: 13, opacity: 0.6, marginTop: 6 }}>Cherche le pseudo d'un ami ci-dessus pour l'ajouter.</div> : (
+          <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 6, marginTop: 8 }}>
+            {friends.map((f) => (
+              <button key={f.friendship_id} style={S.bestRow} onClick={() => onCompare(f)}>
+                <RankBadge score={f.stats?.overall || 0} size={34} locked={!f.stats} clickable={false} />
+                <div style={{ flex: 1, minWidth: 0, textAlign: "left" }}>
+                  <div style={{ fontWeight: 700, fontSize: 14 }}>@{f.pseudo}</div>
+                  <div style={{ fontSize: 11.5, opacity: 0.6 }}>{f.stats ? `${rankProgress(f.stats.overall).label} · niv. ${f.stats.level}` : "Stats privées"}</div>
+                </div>
+                <span style={{ fontSize: 12, fontWeight: 700, color: "var(--accent,#e0245e)" }}>Comparer ›</span>
+              </button>))}
+          </div>
+        )}
+        {outgoing.length > 0 && <div style={{ marginTop: 10, fontSize: 12.5, opacity: 0.7 }}>En attente : {outgoing.map((r, i) => <span key={r.friendship_id}>{i ? ", " : ""}@{r.pseudo} <button style={{ ...S.inlineLink, paddingLeft: 2 }} onClick={() => act(() => api.remove(r.friendship_id))}>annuler</button></span>)}</div>}
+      </section>
+    </>
+  );
+}
+function MeEditor({ api, me, myStats, setProfile, flash, onDone }) {
+  const [pseudo, setPseudo] = useState(me.pseudo); const [share, setShare] = useState(me.share !== false); const [err, setErr] = useState("");
+  return (
+    <section style={{ ...S.card, display: "grid", gap: 10 }}>
+      <label><span style={S.obLabel}>Pseudo public</span><input style={S.input} value={pseudo} maxLength={20} autoCapitalize="none" onChange={(e) => setPseudo(cleanPseudo(e.target.value))} /></label>
+      <ShareToggle share={share} setShare={setShare} />
+      {err && <div style={{ color: "#dc2626", fontSize: 13, fontWeight: 600 }}>{err}</div>}
+      <button style={S.btnPrimary} onClick={async () => { if (pseudo.length < 3) return setErr("Au moins 3 caractères."); try { await api.saveProfile({ pseudo, share, stats: myStats }); setProfile((p) => ({ ...p, publicPseudo: pseudo, shareStats: share })); flash("Profil public mis à jour ✓"); onDone(); } catch (e) { setErr(socialErr(e)); } }}>Enregistrer</button>
+    </section>
+  );
+}
+
+/* Comparaison côte à côte */
+function CompareSheet({ me, friend, onClose, onRemove }) {
+  const [more, setMore] = useState(false);
+  const a = me.stats, b = friend.stats;
+  const common = b ? Object.keys(a.ex || {}).filter((k) => b.ex?.[k] && EX_BY_KEY[k]).map((k) => ({ k, a: a.ex[k], b: b.ex[k] })).sort((x, y) => Math.max(y.a.s, y.b.s) - Math.max(x.a.s, x.b.s)) : [];
+  let wins = 0, losses = 0;
+  MUSCLES.forEach((m) => { const x = a.mus?.[m.key] || 0, y = b?.mus?.[m.key] || 0; if (x || y) { if (x > y) wins++; else if (y > x) losses++; } });
+  const recordTxt = (ex, r) => ex.isTime ? `${r.t || Math.round(r.b)} s` : r.w != null ? `${ex.bw ? (r.w ? `PDC+${fmtKg(r.w)}` : "PDC") : `${fmtKg(r.w)} kg`} × ${r.r}` : fmt1RM(ex, r.b);
+  return (
+    <div style={S.overlay} onClick={onClose}>
+      <div style={S.sheet} onClick={(e) => e.stopPropagation()}>
+        <div style={S.sheetHandle} />
+        <div style={{ display: "flex", alignItems: "center", marginBottom: 12 }}>
+          <div style={{ flex: 1, fontWeight: 900, fontSize: 18 }}>Toi vs @{friend.pseudo}</div>
+          <button style={S.closeBtn} onClick={onClose} aria-label="Fermer">✕</button>
+        </div>
+        {!b ? <div style={{ ...S.exoInner, fontSize: 13.5 }}>@{friend.pseudo} ne partage pas ses stats.</div> : <>
+          <div style={S.vsHead}>
+            {[["Toi", a], [`@${friend.pseudo}`, b]].map(([n, s], i) => (
+              <div key={i} style={{ textAlign: "center", flex: 1, minWidth: 0 }}>
+                <RankBadge score={s.overall} size={56} clickable={false} />
+                <div style={{ fontWeight: 800, fontSize: 13.5, marginTop: 4, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{n}</div>
+                <div style={{ fontSize: 12, color: rankProgress(s.overall).tier.glow, fontWeight: 800 }}>{rankProgress(s.overall).label}</div>
+                <div style={{ fontSize: 11.5, opacity: 0.6 }}>Niveau {s.level}</div>
+              </div>))}
+          </div>
+          <div style={{ textAlign: "center", fontWeight: 800, margin: "4px 0 12px", fontSize: 14 }}>
+            {wins === losses ? `Égalité ${wins}–${losses} sur les muscles` : wins > losses ? `Tu mènes ${wins}–${losses} sur les muscles 💪` : `@${friend.pseudo} mène ${losses}–${wins} sur les muscles`}
+          </div>
+          <div style={S.miniLabel}>Rangs par muscle</div>
+          <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 5, marginTop: 6 }}>
+            {MUSCLES.map((m) => { const x = a.mus?.[m.key] || 0, y = b.mus?.[m.key] || 0; if (!x && !y) return null; return (
+              <div key={m.key} style={S.vsRow}>
+                <span style={{ ...S.vsCell, ...(x > y ? S.vsWin : {}) }}><RankBadge score={x} size={22} locked={!x} clickable={false} />{x ? rankProgress(x).label : "—"}</span>
+                <span style={{ fontSize: 11.5, fontWeight: 700, opacity: 0.7, textAlign: "center" }}>{m.label}</span>
+                <span style={{ ...S.vsCell, justifyContent: "flex-end", ...(y > x ? S.vsWin : {}) }}>{y ? rankProgress(y).label : "—"}<RankBadge score={y} size={22} locked={!y} clickable={false} /></span>
+              </div>); })}
+          </div>
+          <div style={{ ...S.miniLabel, marginTop: 14 }}>Exos en commun ({common.length})</div>
+          <div style={{ fontSize: 11.5, opacity: 0.6, marginTop: 2 }}>En vert : le meilleur rang, c'est-à-dire la force rapportée au poids de corps de chacun.</div>
+          {common.length === 0 ? <div style={{ fontSize: 13, opacity: 0.6, marginTop: 6 }}>Aucun exo en commun pour l'instant.</div> : (
+            <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 5, marginTop: 6 }}>
+              {(more ? common : common.slice(0, 5)).map(({ k, a: x, b: y }) => { const ex = EX_BY_KEY[k]; return (
+                <div key={k} style={{ ...S.exoInner, padding: "8px 10px" }}>
+                  <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 4 }}>{ex.name}</div>
+                  <div style={S.vsRow}>
+                    <span style={{ ...S.vsCell, flexDirection: "column", alignItems: "flex-start", gap: 0, ...(x.s > y.s ? S.vsWin : {}) }}>{recordTxt(ex, x)}<small style={{ fontSize: 10.5, fontWeight: 600, opacity: 0.75 }}>{rankProgress(x.s).label}</small></span>
+                    <span style={{ fontSize: 11, opacity: 0.45, textAlign: "center" }}>vs</span>
+                    <span style={{ ...S.vsCell, flexDirection: "column", alignItems: "flex-end", gap: 0, ...(y.s > x.s ? S.vsWin : {}) }}>{recordTxt(ex, y)}<small style={{ fontSize: 10.5, fontWeight: 600, opacity: 0.75 }}>{rankProgress(y.s).label}</small></span>
+                  </div>
+                </div>); })}
+              {common.length > 5 && <button style={{ ...S.btnGhost, width: "100%" }} onClick={() => setMore((v) => !v)}>{more ? "Réduire" : `Voir plus (${common.length - 5})`}</button>}
+            </div>
+          )}
+        </>}
+        <button style={{ ...S.linkBtn, width: "100%", marginTop: 16, color: "#ef4444" }} onClick={onRemove}>Retirer @{friend.pseudo} de mes amis</button>
+      </div>
+    </div>
+  );
+}
+
+/* Classement entre amis : général, par muscle ou par exo */
+function Leaderboard({ me, friends, onCompare, goAmis }) {
+  const [mode, setMode] = useState("general"); const [muscle, setMuscle] = useState("pecs"); const [exKey, setExKey] = useState("");
+  const people = [me, ...friends.filter((f) => f.stats)];
+  const exOptions = useMemo(() => { const c = {}; people.forEach((p) => Object.keys(p.stats?.ex || {}).forEach((k) => { if (EX_BY_KEY[k]) c[k] = (c[k] || 0) + 1; })); return Object.entries(c).sort((a, b) => b[1] - a[1]).map(([k]) => k); }, [friends, me]);
+  const ek = exKey || exOptions[0] || "";
+  const val = (p) => mode === "general" ? p.stats?.overall || 0 : mode === "muscle" ? p.stats?.mus?.[muscle] || 0 : p.stats?.ex?.[ek]?.s || 0;
+  const ranked = people.map((p) => ({ p, v: val(p) })).sort((a, b) => b.v - a.v);
+  if (!friends.length) return <section style={{ ...S.card, textAlign: "center" }}><div style={{ fontSize: 13.5, opacity: 0.7 }}>Ajoute des amis pour voir le classement.</div><button style={{ ...S.btnPrimary, marginTop: 10 }} onClick={goAmis}>Ajouter un ami</button></section>;
+  return (
+    <section style={{ ...S.card, display: "grid", gap: 10 }}>
+      <Seg items={[["general", "Général"], ["muscle", "Muscle"], ["exo", "Exo"]]} value={mode} onChange={setMode} />
+      {mode === "muscle" && <div style={S.chipScroll}>{MUSCLES.map((m) => <button key={m.key} onClick={() => setMuscle(m.key)} style={{ ...S.chipBtn, ...(muscle === m.key ? S.chipBtnOn : {}) }}>{m.label}</button>)}</div>}
+      {mode === "exo" && (exOptions.length ? <select style={S.input} value={ek} onChange={(e) => setExKey(e.target.value)}>{exOptions.map((k) => <option key={k} value={k}>{EX_BY_KEY[k].name}</option>)}</select> : <div style={{ fontSize: 13, opacity: 0.6 }}>Pas encore d'exos renseignés.</div>)}
+      <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 6 }}>
+        {ranked.map(({ p, v }, i) => { const rec = mode === "exo" ? p.stats?.ex?.[ek] : null; const ex = EX_BY_KEY[ek]; return (
+          <button key={p.user_id} onClick={() => !p.isMe && onCompare(p)} style={{ ...S.bestRow, ...(p.isMe ? S.meRow : {}), cursor: p.isMe ? "default" : "pointer" }}>
+            <span style={{ width: 26, textAlign: "center", fontWeight: 900, fontSize: i < 3 ? 18 : 14, opacity: i < 3 ? 1 : 0.6 }}>{v ? (["🥇", "🥈", "🥉"][i] || i + 1) : "–"}</span>
+            <RankBadge score={v} size={32} locked={!v} clickable={false} />
+            <div style={{ flex: 1, minWidth: 0, textAlign: "left" }}>
+              <div style={{ fontWeight: 700, fontSize: 14, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{p.isMe ? "Toi" : `@${p.pseudo}`}</div>
+              <div style={{ fontSize: 11.5, opacity: 0.65 }}>{v ? rankProgress(v).label : "Pas encore classé"}{rec && ex ? ` · ${ex.isTime ? `${rec.t || Math.round(rec.b)} s` : rec.w != null ? `${fmtKg(rec.w)} kg × ${rec.r}` : fmt1RM(ex, rec.b)}` : ""}</div>
+            </div>
+          </button>); })}
+      </div>
+    </section>
+  );
+}
+
+/* Défis */
+function chState(ch) { const today = dayKey(Date.now()); return today < ch.start_at ? "soon" : today > ch.end_at ? "done" : "live"; }
+function Challenges({ api, challenges, friends, me, act, onOpen, onCreate }) {
+  const mine = (c) => c.people.find((p) => p.user_id === api.uid);
+  const invites = challenges.filter((c) => mine(c)?.status === "invited");
+  const live = challenges.filter((c) => mine(c)?.status === "joined" && chState(c) !== "done");
+  const done = challenges.filter((c) => mine(c)?.status === "joined" && chState(c) === "done");
+  const Row = ({ c }) => {
+    const ranking = c.people.filter((p) => p.status === "joined").map((p) => ({ p, v: challengeScore(c, p.user_id === api.uid ? me.stats : p.stats) || 0 })).sort((a, b) => b.v - a.v);
+    const pos = ranking.findIndex((r) => r.p.user_id === api.uid) + 1; const st = chState(c);
+    const left = Math.ceil((new Date(c.end_at + "T23:59:59") - Date.now()) / 864e5);
+    return (
+      <button style={{ ...S.bestRow, alignItems: "flex-start" }} onClick={() => onOpen(c.id)}>
+        <span style={{ fontSize: 22 }}>{METRICS[c.metric].icon}</span>
+        <div style={{ flex: 1, minWidth: 0, textAlign: "left" }}>
+          <div style={{ fontWeight: 700, fontSize: 14 }}>{c.title}</div>
+          <div style={{ fontSize: 11.5, opacity: 0.65 }}>{st === "done" ? `Terminé · ${ranking[0]?.v ? (ranking[0].p.user_id === api.uid ? "tu as gagné 🏆" : `gagné par @${ranking[0].p.pseudo}`) : "aucun résultat"}` : st === "soon" ? `Commence le ${new Date(c.start_at).toLocaleDateString("fr-FR", { day: "numeric", month: "short" })}` : `${left} j restant${left > 1 ? "s" : ""} · ${ranking.length} participant${ranking.length > 1 ? "s" : ""}`}</div>
+        </div>
+        {pos > 0 && st !== "soon" && <span style={{ fontWeight: 900, fontSize: 15 }}>{["🥇", "🥈", "🥉"][pos - 1] || `${pos}e`}</span>}
+      </button>);
+  };
+  return (
+    <>
+      <button style={{ ...S.btnPrimary, padding: 14, fontSize: 15 }} onClick={onCreate} disabled={!friends.length}>＋ Nouveau défi</button>
+      {!friends.length && <div style={{ fontSize: 12.5, opacity: 0.6, textAlign: "center", marginTop: -4 }}>Ajoute d'abord un ami pour lancer un défi.</div>}
+      {invites.length > 0 && (
+        <section style={{ ...S.card, ...S.alertCard }}>
+          <div style={S.cardTitle}>Invitations ({invites.length})</div>
+          <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 6, marginTop: 8 }}>
+            {invites.map((c) => { const owner = c.people.find((p) => p.user_id === c.owner); return (
+              <div key={c.id} style={{ ...S.exoInner, padding: 10 }}>
+                <div style={{ fontWeight: 700, fontSize: 14 }}>{METRICS[c.metric].icon} {c.title}</div>
+                <div style={{ fontSize: 12, opacity: 0.65, margin: "2px 0 8px" }}>De @{owner?.pseudo || "?"} · du {new Date(c.start_at).toLocaleDateString("fr-FR")} au {new Date(c.end_at).toLocaleDateString("fr-FR")}</div>
+                <div style={{ display: "flex", gap: 6 }}>
+                  <button style={{ ...S.btnPrimary, flex: 1 }} onClick={() => act(() => api.join(c.id), "Défi rejoint 🔥")}>Rejoindre</button>
+                  <button style={S.btnGhost} onClick={() => act(() => api.leave(c.id))}>Refuser</button>
+                </div>
+              </div>); })}
+          </div>
+        </section>
+      )}
+      <section style={S.card}>
+        <div style={S.cardTitle}>En cours ({live.length})</div>
+        {live.length === 0 ? <div style={{ fontSize: 13, opacity: 0.6, marginTop: 6 }}>Aucun défi en cours.</div> : <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 6, marginTop: 8 }}>{live.map((c) => <Row key={c.id} c={c} />)}</div>}
+      </section>
+      {done.length > 0 && <section style={S.card}><div style={S.cardTitle}>Terminés</div><div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 6, marginTop: 8 }}>{done.slice(0, 10).map((c) => <Row key={c.id} c={c} />)}</div></section>}
+    </>
+  );
+}
+function ChallengeSheet({ ch, me, api, act, onClose }) {
+  if (!ch) return null;
+  const st = chState(ch);
+  const ranking = ch.people.map((p) => ({ p, v: challengeScore(ch, p.user_id === api.uid ? me.stats : p.stats) })).sort((a, b) => (b.v || 0) - (a.v || 0));
+  const max = Math.max(1, ...ranking.map((r) => r.v || 0));
+  const fmtD = (d) => new Date(d).toLocaleDateString("fr-FR", { day: "numeric", month: "long" });
+  return (
+    <div style={S.overlay} onClick={onClose}>
+      <div style={S.sheet} onClick={(e) => e.stopPropagation()}>
+        <div style={S.sheetHandle} />
+        <div style={{ display: "flex", alignItems: "flex-start", gap: 10 }}>
+          <span style={{ fontSize: 30 }}>{METRICS[ch.metric].icon}</span>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ fontWeight: 900, fontSize: 18, lineHeight: 1.2 }}>{ch.title}</div>
+            <div style={{ fontSize: 12.5, opacity: 0.65, marginTop: 2 }}>{METRICS[ch.metric].label}{ch.metric === "e1rm" ? ` · ${EX_BY_KEY[ch.ex_key]?.name || ch.ex_key}` : ""} · du {fmtD(ch.start_at)} au {fmtD(ch.end_at)}</div>
+          </div>
+          <button style={S.closeBtn} onClick={onClose} aria-label="Fermer">✕</button>
+        </div>
+        <div style={{ ...S.suggBox, margin: "12px 0", textAlign: "center", fontWeight: 700 }}>
+          {st === "done" ? (ranking[0]?.v ? `🏆 Victoire de ${ranking[0].p.user_id === api.uid ? "toi !" : "@" + ranking[0].p.pseudo}` : "Terminé — aucun résultat") : st === "soon" ? "Le défi n'a pas encore commencé" : `⏳ ${Math.ceil((new Date(ch.end_at + "T23:59:59") - Date.now()) / 864e5)} jour(s) restant(s)`}
+        </div>
+        <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 8 }}>
+          {ranking.map(({ p, v }, i) => (
+            <div key={p.user_id} style={{ ...S.exoInner, ...(p.user_id === api.uid ? S.meRow : {}), padding: "10px 12px" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <span style={{ width: 26, fontWeight: 900, fontSize: 16 }}>{p.status !== "joined" ? "…" : ["🥇", "🥈", "🥉"][i] || i + 1}</span>
+                <span style={{ flex: 1, minWidth: 0, fontWeight: 700 }}>{p.user_id === api.uid ? "Toi" : `@${p.pseudo}`}{p.status !== "joined" && <span style={{ fontWeight: 500, opacity: 0.55 }}> · invité</span>}</span>
+                <span style={{ fontWeight: 800, fontVariantNumeric: "tabular-nums" }}>{v == null ? "privé" : METRICS[ch.metric].fmt(v, ch)}</span>
+              </div>
+              {p.status === "joined" && v != null && <div style={S.track}><div style={{ ...S.trackFill, width: `${((v || 0) / max) * 100}%`, background: i === 0 ? "#e8b13a" : "var(--accent,#e0245e)" }} /></div>}
+            </div>))}
+        </div>
+        <div style={{ fontSize: 11.5, opacity: 0.55, marginTop: 10 }}>Les scores se mettent à jour après chaque séance de chacun.</div>
+        {ch.owner === api.uid
+          ? <button style={{ ...S.linkBtn, width: "100%", marginTop: 12, color: "#ef4444" }} onClick={() => { if (confirm("Supprimer ce défi pour tout le monde ?")) { act(() => api.deleteChallenge(ch.id), "Défi supprimé"); onClose(); } }}>Supprimer le défi</button>
+          : <button style={{ ...S.linkBtn, width: "100%", marginTop: 12, color: "#ef4444" }} onClick={() => { if (confirm("Quitter ce défi ?")) { act(() => api.leave(ch.id), "Tu as quitté le défi"); onClose(); } }}>Quitter le défi</button>}
+      </div>
+    </div>
+  );
+}
+function ChallengeCreate({ friends, onClose, onCreate }) {
+  const [metric, setMetric] = useState("volume"); const [exKey, setExKey] = useState("bench"); const [period, setPeriod] = useState("month");
+  const [start, setStart] = useState(dayKey(Date.now())); const [end, setEnd] = useState(dayKey(Date.now() + 13 * 864e5));
+  const [title, setTitle] = useState(""); const [inv, setInv] = useState(() => friends.filter((f) => f.stats !== undefined).slice(0, 1).map((f) => f.user_id));
+  const now = new Date();
+  const ranges = {
+    week: [dayKey(new Date(now.getFullYear(), now.getMonth(), now.getDate() - ((now.getDay() + 6) % 7))), dayKey(new Date(now.getFullYear(), now.getMonth(), now.getDate() - ((now.getDay() + 6) % 7) + 6)), "Cette semaine"],
+    month: [dayKey(new Date(now.getFullYear(), now.getMonth(), 1)), dayKey(new Date(now.getFullYear(), now.getMonth() + 1, 0)), "Ce mois-ci"],
+    d30: [dayKey(now), dayKey(+now + 29 * 864e5), "30 jours"],
+    custom: [start, end, "Dates…"],
+  };
+  const [s0, e0] = ranges[period];
+  const monthName = now.toLocaleDateString("fr-FR", { month: "long" });
+  const autoTitle = metric === "e1rm" ? `Meilleur 1RM — ${EX_BY_KEY[exKey]?.name || ""}` : `${METRICS[metric].label.replace("Le plus de", "Le plus de")} ${period === "month" ? `en ${monthName}` : period === "week" ? "cette semaine" : ""}`.trim();
+  const mainEx = useMemo(() => EXERCISES.filter((e) => !e.extra && !String(e.key).startsWith("fr_") && !e.isTime), []);
+  const ok = inv.length > 0 && e0 >= s0;
+  return (
+    <div style={S.overlay} onClick={onClose}>
+      <div style={S.sheet} onClick={(e) => e.stopPropagation()}>
+        <div style={S.sheetHandle} />
+        <div style={{ display: "flex", alignItems: "center", marginBottom: 12 }}><div style={{ flex: 1, fontWeight: 900, fontSize: 18 }}>Nouveau défi</div><button style={S.closeBtn} onClick={onClose} aria-label="Fermer">✕</button></div>
+        <div style={S.miniLabel}>Type</div>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6, margin: "6px 0 12px" }}>
+          {Object.entries(METRICS).map(([k, m]) => <button key={k} onClick={() => setMetric(k)} style={{ ...S.metricBtn, ...(metric === k ? S.metricBtnOn : {}) }}><span style={{ fontSize: 20 }}>{m.icon}</span><span>{m.label}</span></button>)}
+        </div>
+        {metric === "e1rm" && <select style={{ ...S.input, marginBottom: 12 }} value={exKey} onChange={(e) => setExKey(e.target.value)}>{mainEx.map((e) => <option key={e.key} value={e.key}>{e.name}</option>)}</select>}
+        <div style={S.miniLabel}>Période</div>
+        <div style={{ ...S.chipScroll, margin: "6px 0 8px" }}>{Object.entries(ranges).map(([k, r]) => <button key={k} onClick={() => setPeriod(k)} style={{ ...S.chipBtn, ...(period === k ? S.chipBtnOn : {}) }}>{r[2]}</button>)}</div>
+        {period === "custom" ? (
+          <div style={{ display: "flex", gap: 8, marginBottom: 12 }}>
+            <label style={{ flex: 1, minWidth: 0 }}><span style={S.obLabel}>Début</span><input type="date" style={S.input} value={start} onChange={(e) => setStart(e.target.value)} /></label>
+            <label style={{ flex: 1, minWidth: 0 }}><span style={S.obLabel}>Fin</span><input type="date" style={S.input} value={end} onChange={(e) => setEnd(e.target.value)} /></label>
+          </div>
+        ) : <div style={{ fontSize: 12.5, opacity: 0.65, marginBottom: 12 }}>Du {new Date(s0).toLocaleDateString("fr-FR")} au {new Date(e0).toLocaleDateString("fr-FR")}</div>}
+        <div style={S.miniLabel}>Nom du défi</div>
+        <input style={{ ...S.input, margin: "6px 0 12px" }} value={title} maxLength={60} placeholder={autoTitle} onChange={(e) => setTitle(e.target.value)} />
+        <div style={S.miniLabel}>Inviter ({inv.length})</div>
+        <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 6, marginTop: 6 }}>
+          {friends.map((f) => { const on = inv.includes(f.user_id); return (
+            <button key={f.user_id} onClick={() => setInv((p) => on ? p.filter((x) => x !== f.user_id) : [...p, f.user_id])} style={{ ...S.bestRow, ...(on ? S.meRow : {}) }}>
+              <span style={{ ...S.checkBtn, width: 26, height: 26, fontSize: 13, ...(on ? S.checkOn : {}) }}>✓</span>
+              <span style={{ flex: 1, textAlign: "left", fontWeight: 700 }}>@{f.pseudo}</span>
+              {!f.stats && <span style={{ fontSize: 11, opacity: 0.55 }}>stats privées</span>}
+            </button>); })}
+        </div>
+        <button style={{ ...S.btnPrimary, width: "100%", padding: 14, marginTop: 14, opacity: ok ? 1 : 0.45 }} disabled={!ok}
+          onClick={() => onCreate({ title: (title.trim() || autoTitle).slice(0, 60), metric, ex_key: metric === "e1rm" ? exKey : null, start_at: s0, end_at: e0 }, inv)}>Lancer le défi 🔥</button>
+      </div>
+    </div>
+  );
+}
+
 /* ========================= NAVIGATION (refonte) =======================
    5 onglets en bas d'écran : Accueil · Séances · Exercices · Journal · Profil.
    Chaque onglet a au plus une barre de sous-onglets (contrôle segmenté). */
@@ -4556,13 +5137,14 @@ const NavIcon = ({ name, on }) => {
       {name === "accueil" && <><path {...p} d="M3 10.5 12 3l9 7.5" /><path {...p} d="M5 9.5V20h5v-6h4v6h5V9.5" /></>}
       {name === "seances" && <><path {...p} d="M6.5 6.5v11M17.5 6.5v11M3.5 9v6M20.5 9v6M6.5 12h11" /></>}
       {name === "exos" && <><rect {...p} x="4" y="4" width="7" height="7" rx="2" /><rect {...p} x="13" y="4" width="7" height="7" rx="2" /><rect {...p} x="4" y="13" width="7" height="7" rx="2" /><path {...p} d="M16.5 13.5v6M13.5 16.5h6" /></>}
+      {name === "amis" && <><circle {...p} cx="9" cy="8" r="3.2" /><path {...p} d="M3 19c.8-3.2 3.2-5 6-5s5.2 1.8 6 5" /><circle {...p} cx="17" cy="9" r="2.6" /><path {...p} d="M16.5 14.2c2.4.2 4 1.8 4.5 4.3" /></>}
       {name === "journal" && <><rect {...p} x="3.5" y="5" width="17" height="15" rx="3" /><path {...p} d="M3.5 10h17M8 3v4M16 3v4" /><path {...p} d="M8 14h3M8 17h6" /></>}
       {name === "profil" && <><circle {...p} cx="12" cy="8" r="4" /><path {...p} d="M4 20c1.5-4 4.5-6 8-6s6.5 2 8 6" /></>}
     </svg>
   );
 };
-function BottomNav({ tab, setTab, alerts }) {
-  const items = [["accueil", "Accueil"], ["seances", "Séances"], ["exos", "Exercices"], ["journal", "Journal"], ["profil", "Profil"]];
+function BottomNav({ tab, setTab, alerts, social = 0 }) {
+  const items = [["accueil", "Accueil"], ["seances", "Séances"], ["exos", "Exos"], ["amis", "Amis"], ["journal", "Journal"], ["profil", "Profil"]];
   return (
     <nav style={S.bottomNav}>
       {items.map(([k, l]) => (
@@ -4570,6 +5152,7 @@ function BottomNav({ tab, setTab, alerts }) {
           <span style={{ position: "relative", lineHeight: 0 }}>
             <NavIcon name={k} on={tab === k} />
             {k === "journal" && alerts > 0 && <span style={S.navDot}>{alerts > 9 ? "9+" : alerts}</span>}
+            {k === "amis" && social > 0 && <span style={{ ...S.navDot, background: "var(--accent,#e0245e)" }}>{social > 9 ? "9+" : social}</span>}
           </span>
           <span>{l}</span>
         </button>
@@ -6518,6 +7101,17 @@ const S = {
   platesRow: { display: "flex", flexWrap: "wrap", alignItems: "center", gap: 5, width: "100%", fontSize: 12.5 },
   plate: { minWidth: 28, padding: "3px 6px", borderRadius: 6, textAlign: "center", fontWeight: 800, fontSize: 12, background: "#64748b", color: "#fff" },
   barToggle: { marginLeft: "auto", background: "none", border: "1px solid var(--border,#2a313d)", borderRadius: 8, padding: "3px 8px", fontSize: 11.5, fontWeight: 700, color: "var(--muted,#cdd4de)", cursor: "pointer" },
+  vsHead: { display: "flex", alignItems: "flex-start", gap: 10, padding: "12px 8px", borderRadius: 14, background: "var(--inner,#10151d)", border: "1px solid var(--card-border,#1f2530)" },
+  vsRow: { display: "grid", gridTemplateColumns: "minmax(0,1fr) 72px minmax(0,1fr)", alignItems: "center", gap: 6 },
+  vsCell: { display: "flex", alignItems: "center", gap: 5, fontSize: 12.5, fontWeight: 600, minWidth: 0, overflow: "hidden", whiteSpace: "nowrap", textOverflow: "ellipsis", padding: "3px 6px", borderRadius: 8 },
+  vsWin: { background: "rgba(34,197,94,.14)", color: "#15803d", fontWeight: 800 },
+  meRow: { borderColor: "var(--accent,#e0245e)", background: "color-mix(in srgb, var(--accent,#e0245e) 7%, var(--inner,#10151d))" },
+  metricBtn: { display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 4, padding: "10px 12px", borderRadius: 12, border: "1px solid var(--border,#2a313d)", background: "var(--inner,#10151d)", color: "var(--text,#fff)", fontSize: 12.5, fontWeight: 700, cursor: "pointer", textAlign: "left", lineHeight: 1.25 },
+  metricBtnOn: { borderColor: "var(--accent,#e0245e)", background: "color-mix(in srgb, var(--accent,#e0245e) 10%, var(--inner,#10151d))" },
+  switch: { width: 42, height: 24, borderRadius: 99, background: "var(--border,#2a313d)", position: "relative", flexShrink: 0, transition: "background .2s" },
+  switchOn: { background: "#22c55e" },
+  switchKnob: { position: "absolute", top: 3, left: 3, width: 18, height: 18, borderRadius: 99, background: "#fff", boxShadow: "0 1px 3px rgba(0,0,0,.3)", transition: "left .2s" },
+  switchKnobOn: { left: 21 },
   // --- mobile : séance en cours ---
   logCard: { background: "var(--card,#141921)", border: "1px solid var(--card-border,#1f2530)", borderRadius: 18, padding: 14, boxShadow: "var(--shadow,none)" },
   setGrid: { display: "grid", gridTemplateColumns: "34px minmax(0,1fr) minmax(0,1fr) 44px 30px", gap: 6, alignItems: "center" },
