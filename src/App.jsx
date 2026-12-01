@@ -4543,6 +4543,7 @@ function ExoDetail({ exKey, history, lifts, prs, bw, exStats, anomalies, setBest
   const ex = EX_BY_KEY[exKey];
   const [sel, setSel] = useState(null);
   const [manual, setManual] = useState(false);
+  const [shown, setShown] = useState(5); // 5 dernières performances, puis « Voir plus »
   if (!ex) return null;
   const rec = lifts[exKey];
   const st = exStats[exKey];
@@ -4593,10 +4594,10 @@ function ExoDetail({ exKey, history, lifts, prs, bw, exStats, anomalies, setBest
           </div>
         )}
 
-        <div style={{ ...S.miniLabel, margin: "18px 0 8px" }}>Performances ({perfs.length}) · touche pour voir / modifier</div>
+        <div style={{ ...S.miniLabel, margin: "18px 0 8px" }}>{perfs.length > 5 ? `5 dernières performances sur ${perfs.length}` : "Dernières performances"} · touche pour modifier</div>
         {perfs.length === 0 ? <div style={{ fontSize: 13, opacity: 0.55 }}>Aucune séance avec cet exercice pour l'instant.</div> : (
           <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 6 }}>
-            {perfs.slice(0, 60).map((p) => {
+            {perfs.slice(0, shown).map((p) => {
               const open = sel === p.id;
               return (
                 <div key={p.id} style={{ ...S.perfRow, ...(open ? S.perfRowOn : {}) }} onClick={() => setSel(open ? null : p.id)}>
@@ -4617,6 +4618,12 @@ function ExoDetail({ exKey, history, lifts, prs, bw, exStats, anomalies, setBest
                 </div>
               );
             })}
+            {perfs.length > shown && (
+              <button style={{ ...S.btnGhost, width: "100%", marginTop: 2 }} onClick={() => setShown((n) => n + 5)}>
+                Voir plus ({Math.min(5, perfs.length - shown)} de plus · {perfs.length - shown} restantes)
+              </button>
+            )}
+            {shown > 5 && perfs.length > 5 && <button style={{ ...S.linkBtn, width: "100%" }} onClick={() => setShown(5)}>Réduire</button>}
           </div>
         )}
 
@@ -5931,7 +5938,7 @@ const S = {
   levelPill: { display: "flex", alignItems: "center", gap: 6, background: "var(--ghost,#161b22)", padding: "6px 14px", borderRadius: 99, border: "1px solid #2a3140" },
   levelBadge: { width: 70, height: 70, borderRadius: 16, background: "var(--field,#0e1218)", border: "1px solid #2a3140", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", flexShrink: 0 },
   obLabel: { fontSize: 11, opacity: 0.55, display: "block", marginBottom: 5, marginTop: 2 },
-  app: { maxWidth: 560, margin: "0 auto", minHeight: "100dvh", overflowX: "hidden", background: "var(--bg,#0d1015)", color: "var(--text,#e8ecf2)", fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif", display: "flex", flexDirection: "column" },
+  app: { maxWidth: 560, margin: "0 auto", minHeight: "100dvh", overflowX: "clip", background: "var(--bg,#0d1015)", color: "var(--text,#e8ecf2)", fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif", display: "flex", flexDirection: "column" },
   header: { display: "flex", justifyContent: "space-between", alignItems: "center", padding: "calc(10px + env(safe-area-inset-top)) 16px 10px", position: "sticky", top: 0, zIndex: 10, background: "var(--header-grad, linear-gradient(180deg, #0d1015 70%, rgba(13,16,21,0)))", backdropFilter: "saturate(1.4) blur(10px)", WebkitBackdropFilter: "saturate(1.4) blur(10px)" },
   logo: { fontSize: 20, fontWeight: 900, letterSpacing: 2.5 },
   tagline: { fontSize: 11, opacity: 0.4, letterSpacing: 1, textTransform: "uppercase" },
@@ -6052,7 +6059,7 @@ const KEYFRAMES = `
   input::-webkit-outer-spin-button, input::-webkit-inner-spin-button { -webkit-appearance:none; margin:0; }
   ul li::before { content:"›"; position:absolute; left:4px; color:#e0245e; font-weight:700; }
   button, input, select, textarea { box-sizing: border-box; max-width: 100%; }
-  html, body { overflow-x: hidden; -webkit-text-size-adjust: 100%; }
+  html, body { -webkit-text-size-adjust: 100%; }
   input[type="datetime-local"] { -webkit-appearance: none; appearance: none; min-height: 44px; }
   button { transition: transform .12s ease, filter .15s ease, background .2s, color .2s; font-family: inherit; }
   button:active:not(:disabled) { transform: scale(.97); }
