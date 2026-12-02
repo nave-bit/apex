@@ -1,6 +1,53 @@
-import { defineConfig } from "vite";
+import { defineConfig, loadEnv } from "vite";
 import react from "@vitejs/plugin-react";
 
-export default defineConfig({
-  plugins: [react()],
+// Politique de sécurité du contenu (CSP) : le navigateur refuse tout script,
+// connexion ou iframe qui ne vient pas d'une source listée ici.
+function buildCsp(supabaseUrl) {
+  let sb = "";
+  try {
+    const u = new URL(supabaseUrl);
+    sb = ` ${u.origin} wss://${u.host}`;
+  } catch {}
+  return [
+    "default-src 'self'",
+    "script-src 'self'",
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+    "font-src 'self' https://fonts.gstatic.com",
+    "img-src 'self' data: blob:",
+    `connect-src 'self'${sb} https://noembed.com`,
+    "frame-src https://www.youtube-nocookie.com",
+    "worker-src 'self'",
+    "manifest-src 'self'",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "upgrade-insecure-requests",
+  ].join("; ");
+}
+
+export default defineConfig(({ mode }) => {
+  const env = loadEnv(mode, process.cwd(), "");
+  return {
+    plugins: [
+      react(),
+      {
+        // La CSP n'est ajoutée qu'au build : en dev, Vite injecte des scripts inline.
+        name: "apex-csp",
+        apply: "build",
+        transformIndexHtml(html) {
+          return html.replace(
+            "<head>",
+            `<head>\n    <meta http-equiv="Content-Security-Policy" content="${buildCsp(env.VITE_SUPABASE_URL)}" />\n    <meta name="referrer" content="strict-origin-when-cross-origin" />`
+          );
+        },
+      },
+    ],
+    build: {
+      sourcemap: false,
+    },
+    server: {
+      host: "localhost",
+    },
+  };
 });
