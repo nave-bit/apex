@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="robots" content="noindex" />
+  <title>APEX — Confidentialité et mentions légales</title>
+  <style>
+    :root { --ink: #161a22; --muted: #5d6573; --line: #e3e6ee; --accent: #e0245e; --bg: #f5f6fa; --card: #fff; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.65 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+    main { max-width: 760px; margin: 0 auto; padding: 32px 18px 60px; }
+    header { margin-bottom: 26px; }
+    .logo { font-weight: 900; font-size: 30px; letter-spacing: .5px; }
+    .logo span { color: var(--accent); }
+    h1 { font-size: 24px; line-height: 1.25; margin: 6px 0 4px; }
+    .date { color: var(--muted); font-size: 13px; }
+    section { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 18px 20px; margin-bottom: 14px; }
+    h2 { font-size: 17px; margin: 0 0 8px; }
+    h3 { font-size: 15px; margin: 14px 0 4px; }
+    p, li { margin: 6px 0; }
+    ul { padding-left: 20px; }
+    table { width: 100%; border-collapse: collapse; font-size: 14px; }
+    th, td { text-align: left; vertical-align: top; padding: 8px 6px; border-top: 1px solid var(--line); }
+    th { font-weight: 700; color: var(--muted); font-size: 12.5px; text-transform: uppercase; letter-spacing: .3px; border-top: none; }
+    .todo { background: #fff3c4; padding: 0 4px; border-radius: 4px; }
+    .tldr { border-left: 4px solid var(--accent); }
+    a { color: var(--accent); }
+    .back { display: inline-block; margin-top: 10px; font-weight: 700; text-decoration: none; }
+    @media (max-width: 560px) { table, thead, tbody, tr, th, td { display: block; } thead { display: none; } td { border-top: none; padding: 2px 0; } tr { border-top: 1px solid var(--line); padding: 8px 0; } td:first-child { font-weight: 700; } }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <div class="logo"><span>A</span>PEX</div>
+    <h1>Politique de confidentialité et mentions légales</h1>
+    <div class="date">Dernière mise à jour : 2 décembre 2026</div>
+    <a class="back" href="/">← Retour à l'appli</a>
+  </header>
+
+  <section class="tldr">
+    <h2>En bref</h2>
+    <ul>
+      <li><b>Sans compte</b>, tout reste sur ton appareil : nous ne recevons rien.</li>
+      <li><b>Avec un compte</b>, tes données sont enregistrées pour les synchroniser entre tes appareils, seulement si tu as donné ton accord.</li>
+      <li>Ton poids, ta taille, tes mensurations et tes photos sont des <b>données de santé</b>. Nous ne les vendons pas, ne faisons pas de publicité et n'utilisons aucun outil de pistage.</li>
+      <li>Tes stats ne sont visibles par tes amis <b>que si tu actives le partage</b>.</li>
+      <li>Tu peux <b>exporter</b> tes données et <b>supprimer ton compte</b> à tout moment depuis Profil › Réglages.</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>1. Qui est responsable ?</h2>
+    <p>APEX est édité par <span class="todo">[TON NOM ET PRÉNOM]</span>, particulier, qui est le responsable du traitement de tes données.</p>
+    <p>Contact pour toute question ou demande : <span class="todo">[TON E-MAIL DE CONTACT]</span>.</p>
+  </section>
+
+  <section>
+    <h2>2. Quelles données, pourquoi, et sur quelle base ?</h2>
+    <table>
+      <thead><tr><th>Données</th><th>Pourquoi</th><th>Base légale</th></tr></thead>
+      <tbody>
+        <tr><td>Adresse e-mail, mot de passe (stocké chiffré), identifiant Google si tu te connectes avec Google</td><td>Créer et sécuriser ton compte</td><td>Exécution du service que tu demandes (art. 6.1.b RGPD)</td></tr>
+        <tr><td>Profil (prénom, sexe, âge, taille, poids, objectifs), mensurations, séances, records, cardio, niveau, salles, vidéos liées, photos d'exercices et fond d'écran</td><td>Synchroniser ton suivi entre tes appareils</td><td><b>Consentement explicite</b> (art. 9.2.a RGPD), donné par les cases à cocher. Tu peux le retirer en supprimant ton compte.</td></tr>
+        <tr><td>Pseudo public et, si tu actives le partage, un résumé de stats (rangs, records, niveau, totaux)</td><td>Amis, classement et défis</td><td>Consentement (art. 6.1.a RGPD). Le partage est désactivé par défaut.</td></tr>
+        <tr><td>Demandes d'amis, défis</td><td>Faire fonctionner les fonctions sociales</td><td>Exécution du service (art. 6.1.b RGPD)</td></tr>
+        <tr><td>Adresse IP et journaux techniques chez nos hébergeurs</td><td>Afficher le site, assurer sa sécurité</td><td>Intérêt légitime (art. 6.1.f RGPD)</td></tr>
+      </tbody>
+    </table>
+    <p>Ton historique détaillé, tes mensurations et tes photos ne sont <b>jamais</b> montrés aux autres utilisateurs.</p>
+  </section>
+
+  <section>
+    <h2>3. Qui reçoit tes données ?</h2>
+    <p>Personne d'autre que nous et les prestataires techniques nécessaires, qui agissent sur nos instructions :</p>
+    <ul>
+      <li><b>Supabase</b> (base de données et connexion) : données hébergées dans la région <span class="todo">[RÉGION SUPABASE, ex. Francfort (UE)]</span>, sous contrat de traitement (DPA) et clauses contractuelles types de la Commission européenne.</li>
+      <li><b>Vercel Inc.</b> (hébergement du site), 440 N Barranca Ave #4133, Covina, CA 91723, États-Unis : reçoit ton adresse IP pour afficher le site. Les transferts vers les États-Unis sont encadrés par le cadre de protection des données UE–États-Unis et/ou des clauses contractuelles types.</li>
+      <li><b>Google</b> : seulement si tu choisis « Continuer avec Google » pour te connecter.</li>
+      <li><b>YouTube (Google) et noembed.com</b> : seulement quand tu cliques sur « Charger la vidéo ». Aucune vidéo n'est chargée sans ton clic.</li>
+      <li><b>Tes amis</b> : ton pseudo, et ton résumé de stats si tu as activé le partage.</li>
+    </ul>
+    <p>Nous ne vendons ni ne louons tes données. Il n'y a ni publicité, ni outil de statistiques, ni cookie de pistage.</p>
+  </section>
+
+  <section>
+    <h2>4. Combien de temps ?</h2>
+    <ul>
+      <li>Tes données de compte sont conservées <b>tant que ton compte existe</b>.</li>
+      <li>Quand tu supprimes ton compte, toutes tes données en ligne sont effacées immédiatement (profil, séances, photos, amis, défis, e-mail). Les sauvegardes techniques de l'hébergeur sont écrasées dans un délai limité.</li>
+      <li>Les données enregistrées sur ton appareil y restent jusqu'à ce que tu les effaces (bouton proposé lors de la suppression du compte, ou en vidant les données du site dans ton navigateur).</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>5. Stockage sur ton appareil</h2>
+    <p>APEX enregistre tes données dans le stockage local de ton navigateur (pas de cookie) pour fonctionner hors ligne et garder ta session ouverte. Ce stockage est strictement nécessaire au service et ne sert à aucun pistage. Aucun consentement « cookies » n'est donc requis.</p>
+  </section>
+
+  <section>
+    <h2>6. Tes droits</h2>
+    <ul>
+      <li><b>Accès et portabilité</b> : Profil › Réglages › Données › Exporter (fichiers JSON et CSV).</li>
+      <li><b>Rectification</b> : modifie directement tes informations dans l'appli.</li>
+      <li><b>Effacement et retrait du consentement</b> : Profil › Réglages › « Supprimer mon compte et mes données ».</li>
+      <li><b>Partage avec tes amis</b> : activable et désactivable à tout moment dans l'onglet Amis.</li>
+      <li><b>Opposition, limitation, toute autre demande</b> : écris à <span class="todo">[TON E-MAIL DE CONTACT]</span>. Réponse sous un mois maximum.</li>
+    </ul>
+    <p>Si tu estimes que tes droits ne sont pas respectés, tu peux adresser une réclamation à la <a href="https://www.cnil.fr/fr/plaintes" target="_blank" rel="noopener">CNIL</a>.</p>
+  </section>
+
+  <section>
+    <h2>7. Mineurs</h2>
+    <p>APEX est accessible dès 15 ans. Entre 13 et 15 ans, l'accord d'un parent est nécessaire pour créer un compte (article 45 de la loi Informatique et Libertés). Un parent peut demander la suppression du compte de son enfant à l'adresse de contact.</p>
+  </section>
+
+  <section>
+    <h2>8. Sécurité</h2>
+    <p>Connexions chiffrées (HTTPS), mots de passe jamais stockés en clair, accès aux données limité à leur propriétaire par des règles de sécurité côté serveur, politique de sécurité du contenu stricte sur le site. En cas de fuite de données présentant un risque, la CNIL sera prévenue sous 72 heures et les personnes concernées seront informées si nécessaire.</p>
+  </section>
+
+  <section>
+    <h2>9. Mentions légales</h2>
+    <p><b>Éditeur :</b> <span class="todo">[TON NOM ET PRÉNOM]</span>, particulier, contact : <span class="todo">[TON E-MAIL DE CONTACT]</span>.</p>
+    <p><b>Directeur de la publication :</b> <span class="todo">[TON NOM ET PRÉNOM]</span>.</p>
+    <p><b>Hébergeur :</b> Vercel Inc., 440 N Barranca Ave #4133, Covina, CA 91723, États-Unis — vercel.com.</p>
+  </section>
+
+  <section>
+    <h2>10. Modifications</h2>
+    <p>Si cette politique change de façon importante, l'appli te le signalera et, si besoin, te redemandera ton accord.</p>
+  </section>
+
+  <a class="back" href="/">← Retour à l'appli</a>
+</main>
+</body>
+</html>
