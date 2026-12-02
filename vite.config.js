@@ -2,7 +2,8 @@ import { defineConfig, loadEnv } from "vite";
 import react from "@vitejs/plugin-react";
 
 // Politique de sécurité du contenu (CSP) : le navigateur refuse tout script,
-// connexion ou iframe qui ne vient pas d'une source listée ici.
+// connexion ou iframe qui ne vient pas d'une source listée ici. Une faille XSS
+// ne peut donc ni charger de code externe ni envoyer les données ailleurs.
 function buildCsp(supabaseUrl) {
   let sb = "";
   try {
@@ -12,8 +13,8 @@ function buildCsp(supabaseUrl) {
   return [
     "default-src 'self'",
     "script-src 'self'",
-    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
-    "font-src 'self' https://fonts.gstatic.com",
+    "style-src 'self' 'unsafe-inline'",
+    "font-src 'self'",
     "img-src 'self' data: blob:",
     `connect-src 'self'${sb} https://noembed.com`,
     "frame-src https://www.youtube-nocookie.com",
@@ -44,10 +45,10 @@ export default defineConfig(({ mode }) => {
       },
     ],
     build: {
-      sourcemap: false,
+      sourcemap: false, // ne pas publier le code source lisible
     },
     server: {
-      host: "localhost",
+      host: "localhost", // serveur de dev non exposé au réseau local
     },
   };
 });
