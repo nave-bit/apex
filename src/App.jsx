@@ -1,18 +1,58 @@
 import React, { useState, useEffect, useMemo, useRef, useContext, createContext } from "react";
 
+/* ----------------------------- SÉCURITÉ -------------------------------- */
+// Les points d'entrée de test (window.__APEX_*) ne sont actifs qu'en dev ou si le
+// build est fait avec VITE_ENABLE_TEST_HOOKS=1. En production, un script tiers ne
+// peut donc pas remplacer le client Supabase.
+const TEST_HOOKS = !!(import.meta.env.DEV || import.meta.env.VITE_ENABLE_TEST_HOOKS === "1");
+const testHook = (name) => (TEST_HOOKS && typeof window !== "undefined" ? window[name] : undefined);
+
+const isPlainObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+const BAD_KEYS = new Set(["__proto__", "prototype", "constructor"]);
+// Copie profonde d'un JSON non fiable : supprime les clés dangereuses, limite la profondeur,
+// la taille des chaînes et des listes (évite pollution de prototype et blocage de l'appli).
+function sanitizeJson(v, depth = 0) {
+  if (depth > 12) return null;
+  if (v === null || typeof v === "boolean") return v;
+  if (typeof v === "number") return Number.isFinite(v) ? v : null;
+  if (typeof v === "string") return v.length > 4_000_000 ? v.slice(0, 4_000_000) : v;
+  if (Array.isArray(v)) return v.slice(0, 20000).map((x) => sanitizeJson(x, depth + 1));
+  if (typeof v === "object") {
+    const out = {};
+    let n = 0;
+    for (const k of Object.keys(v)) {
+      if (BAD_KEYS.has(k) || ++n > 5000) continue;
+      out[k] = sanitizeJson(v[k], depth + 1);
+    }
+    return out;
+  }
+  return null;
+}
+const YT_ID_RE = /^[a-zA-Z0-9_-]{11}$/;
+const safeYtId = (id) => (typeof id === "string" && YT_ID_RE.test(id) ? id : null);
+// N'accepte que des images encodées localement (data:image/...;base64) : pas d'URL externe
+// (pistage) ni de caractères pouvant casser la règle CSS (injection).
+const SAFE_IMG_RE = /^data:image\/(?:jpeg|png|webp|gif);base64,[A-Za-z0-9+/]+=*$/;
+const safeDataImg = (v) => (typeof v === "string" && v.length < 5_000_000 && SAFE_IMG_RE.test(v) ? v : null);
+// Neutralise les formules (=, +, -, @) quand un CSV est ouvert dans Excel / Sheets.
+const csvCell = (c) => { let t = String(c ?? ""); if (/^[=+\-@\t\r]/.test(t)) t = "'" + t; return `"${t.replace(/"/g, '""')}"`; };
+const MAX_IMPORT_BYTES = 25 * 1024 * 1024;
+
 /* ----------------------------- SUPABASE -------------------------------- */
 // supabase est initialisé de façon lazy au 1er montage du composant AccountBox.
 // Si les variables VITE_ ne sont pas définies, toute la section "Compte" est
 // désactivée — l'app fonctionne normalement en mode local uniquement.
 let _supabaseClient = null;
 async function getSupabase() {
-  if (typeof window !== "undefined" && window.__APEX_FAKE_SB__) return window.__APEX_FAKE_SB__; // tests automatisés uniquement
+  const fake = testHook("__APEX_FAKE_SB__"); if (fake) return fake; // tests automatisés uniquement
   if (_supabaseClient) return _supabaseClient;
   const url = import.meta.env.VITE_SUPABASE_URL;
   const key = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
   if (!url || !key) return null;
   try {
-    const { createClient } = await import("https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm");
+    // Module embarqué dans le build (version figée dans package.json) au lieu d'un CDN :
+    // un CDN compromis ne peut plus injecter de code qui volerait mots de passe et sessions.
+    const { createClient } = await import("@supabase/supabase-js");
     _supabaseClient = createClient(url, key);
     return _supabaseClient;
   } catch { return null; }
@@ -27,12 +67,13 @@ const LOCAL_TS_KEY = "apex_updated_at"; // horodatage (ms) de la dernière modif
 function readLocalBundle() {
   const out = {};
   for (const k of SYNC_KEYS) {
-    try { const v = window.localStorage.getItem(k); if (v != null) out[k] = JSON.parse(v); } catch {}
+    try { const v = window.localStorage.getItem(k); if (v != null) out[k] = sanitizeJson(JSON.parse(v)); } catch {}
   }
   return out;
 }
 function writeLocalBundle(bundle) {
-  if (!bundle || typeof bundle !== "object") return false;
+  if (!isPlainObj(bundle)) return false;
+  bundle = sanitizeJson(bundle);
   let changed = false;
   for (const k of SYNC_KEYS) {
     if (!(k in bundle)) continue;
@@ -239,12 +280,13 @@ const zoneOf = (exKey) => ZONES[exKey] || ZONE_FALLBACK[EX_BY_KEY?.[exKey]?.prim
 function parseYtId(url) {
   if (!url) return null;
   const s = String(url).trim();
-  if (/^[a-zA-Z0-9_-]{11}$/.test(s)) return s; // ID brut
+  if (s.length > 500) return null;
+  if (YT_ID_RE.test(s)) return s; // ID brut
   const m = s.match(/(?:youtube\.com\/(?:watch\?(?:.*&)?v=|shorts\/|embed\/|live\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/);
   return m ? m[1] : null;
 }
-const ytEmbed = (id) => `https://www.youtube-nocookie.com/embed/${id}?rel=0&modestbranding=1`;
-const ytWatch = (id) => `https://www.youtube.com/watch?v=${id}`;
+const ytEmbed = (id) => `https://www.youtube-nocookie.com/embed/${safeYtId(id) || ""}?rel=0&modestbranding=1`;
+const ytWatch = (id) => `https://www.youtube.com/watch?v=${safeYtId(id) || ""}`;
 
 /* -------------------------- EXERCISES --------------------------------- */
 /* eliteRatio RELEVÉ (rangs plus durs) : la barre du sommet (Mythique) est
@@ -1964,7 +2006,7 @@ function fmtTime(sec) { const m = Math.floor(sec / 60), s = Math.round(sec % 60)
 /* --------------------- PERSISTENCE (localStorage) --------------------- */
 const mem = {};
 const store = {
-  get(k, fb) { try { const v = window.localStorage.getItem(k); return v ? JSON.parse(v) : (mem[k] ?? fb); } catch { return mem[k] ?? fb; } },
+  get(k, fb) { try { const v = window.localStorage.getItem(k); return v ? sanitizeJson(JSON.parse(v)) : (mem[k] ?? fb); } catch { return mem[k] ?? fb; } },
   set(k, val) { mem[k] = val; try { window.localStorage.setItem(k, JSON.stringify(val)); } catch {} },
 };
 const K = { profile: "apex_profile", lifts: "apex_lifts", routines: "apex_routines", history: "apex_history", prs: "apex_prs", xp: "apex_xp", cardio: "apex_cardio", onboarded: "apex_onboarded", exphotos: "apex_exphotos", exvids: "apex_exvids", gyms: "apex_gyms", lifetime: "apex_lifetime", goals: "apex_goals" };
@@ -3048,7 +3090,18 @@ export default function App() {
 
   const addCardio = (entry) => { setCardio((prev) => [{ ...entry, id: uid(), date: new Date().toISOString() }, ...prev].slice(0, 200)); flash(`Cardio enregistré · ${entry.kcal} kcal ✓`); };
 
-  const importBackup = (data) => { if (data.profile) { setProfile(data.profile); setOnboarded(true); } if (data.best_lifts) setLifts(data.best_lifts); if (data.prs) setPrs(data.prs); if (data.routines) setRoutines(data.routines); if (data.sessions) setHistory(data.sessions); if (data.cardio) setCardio(data.cardio); if (data.xp) setXpRaw(data.xp); flash("Sauvegarde importée ✓"); };
+  const importBackup = (raw) => {
+    const data = sanitizeJson(raw);
+    if (!isPlainObj(data)) { flash("Fichier invalide"); return; }
+    if (isPlainObj(data.profile)) { const p = { ...data.profile }; if (p.customBg != null && !safeDataImg(p.customBg)) p.customBg = null; setProfile(p); setOnboarded(true); }
+    if (isPlainObj(data.best_lifts)) setLifts(data.best_lifts);
+    if (isPlainObj(data.prs)) setPrs(data.prs);
+    if (Array.isArray(data.routines)) setRoutines(data.routines.filter(isPlainObj).map((r) => ({ ...r, ytId: safeYtId(r.ytId) || undefined, exercises: Array.isArray(r.exercises) ? r.exercises.filter(isPlainObj) : [] })));
+    if (Array.isArray(data.sessions)) setHistory(data.sessions.filter((s) => isPlainObj(s) && Array.isArray(s.exercises)).slice(0, 5000));
+    if (Array.isArray(data.cardio)) setCardio(data.cardio.filter(isPlainObj));
+    if (isPlainObj(data.xp)) setXpRaw(data.xp);
+    flash("Sauvegarde importée ✓");
+  };
   const importHevy = (sessions) => {
     sessions.forEach((s) => grantXp(s.exercises));
     setHistory((prev) => [...sessions, ...prev].slice(0, 5000));
@@ -3059,7 +3112,12 @@ export default function App() {
       return next; });
     flash(`${sessions.length} séances importées depuis Hevy ✓`); goTo("journal", "historique");
   };
-  const importRoutine = (r) => { setRoutines((prev) => [...prev, { ...r, id: uid() }]); flash("Séance importée ✓"); setTab("seances"); };
+  const importRoutine = (r) => {
+    if (!isPlainObj(r) || !Array.isArray(r.exercises)) { flash("Fichier de séance invalide"); return; }
+    const clean = { ...r, name: String(r.name || "Séance importée").slice(0, 80), ytId: safeYtId(r.ytId) || undefined,
+      exercises: r.exercises.filter((e) => isPlainObj(e) && typeof e.key === "string").slice(0, 100) };
+    setRoutines((prev) => [...prev, { ...clean, id: uid() }]); flash("Séance importée ✓"); setTab("seances");
+  };
 
   // -------- écran de lancement (animation) --------
   if (showSplash) return <SplashScreen onDone={() => setShowSplash(false)} />;
@@ -3079,9 +3137,9 @@ export default function App() {
   const rankProg = ((rk.within * 3) % 1 + 1) % 1;
 
   return (
-    <div style={profile?.customBg ? {
+    <div style={safeDataImg(profile?.customBg) ? {
       ...S.app,
-      backgroundImage: `linear-gradient(rgba(13,16,21,0.45), rgba(13,16,21,0.62)), url(${profile.customBg})`,
+      backgroundImage: `linear-gradient(rgba(13,16,21,0.45), rgba(13,16,21,0.62)), url("${safeDataImg(profile.customBg) || ""}")`,
       backgroundSize: "cover", backgroundPosition: "center center", backgroundAttachment: "fixed", backgroundRepeat: "no-repeat",
     } : S.app}>
       <RankCtx.Provider value={rankCtxValue}>
@@ -3423,7 +3481,7 @@ function Onboarding({ onDone, onImportHevy, account }) {
             <div style={{ fontWeight: 800, fontSize: 18 }}>Importer tes séances ?</div>
             <div style={{ opacity: 0.7, fontSize: 14, lineHeight: 1.5 }}>Tu utilises déjà Hevy (ou une autre app) ? Importe ton historique pour démarrer avec ton vrai niveau, tes rangs et tes courbes. Sinon, tu pourras le faire plus tard dans Profil → Paramètres.</div>
             <input ref={importRef} type="file" accept=".csv" style={{ display: "none" }}
-              onChange={() => { const f = importRef.current?.files?.[0]; if (!f) return; const rd = new FileReader(); rd.onload = () => { try { const { sessions } = parseHevy(rd.result); if (sessions.length) onImportHevy(sessions); } catch {} onDone(pendingProfile); }; rd.readAsText(f); }} />
+              onChange={() => { const f = importRef.current?.files?.[0]; if (!f) return; if (f.size > MAX_IMPORT_BYTES) { onDone(pendingProfile); return; } const rd = new FileReader(); rd.onload = () => { try { const { sessions } = parseHevy(rd.result); if (sessions.length) onImportHevy(sessions); } catch {} onDone(pendingProfile); }; rd.readAsText(f); }} />
             <button style={{ ...S.btnPrimary, padding: 14 }} onClick={() => importRef.current?.click()}>📥 Importer depuis Hevy (.csv)</button>
             <button style={{ ...S.btnGhost, padding: 12 }} onClick={() => onDone(pendingProfile)}>Commencer sans importer</button>
           </div>
@@ -3873,7 +3931,7 @@ const frAuthError = (m = "") => {
   const s = String(m).toLowerCase();
   if (s.includes("invalid login")) return "E-mail ou mot de passe incorrect.";
   if (s.includes("already registered") || s.includes("already been registered")) return "Un compte existe déjà avec cet e-mail : connecte-toi.";
-  if (s.includes("password should be") || s.includes("at least 6")) return "Mot de passe trop court : 6 caractères minimum.";
+  if (s.includes("password should be") || s.includes("at least")) return "Mot de passe trop faible : 8 caractères minimum.";
   if (s.includes("email not confirmed")) return "Confirme d'abord ton e-mail (clique sur le lien reçu), puis reconnecte-toi.";
   if (s.includes("unable to validate email") || s.includes("invalid email")) return "Adresse e-mail invalide.";
   if (s.includes("rate limit") || s.includes("too many")) return "Trop de tentatives : réessaie dans quelques minutes.";
@@ -3890,7 +3948,8 @@ function AuthForm({ initialMode = "signup", onSkip, compact = false }) {
   const submit = async () => {
     setMsg(null);
     if (!/^\S+@\S+\.\S+$/.test(email)) return setMsg({ kind: "err", text: "Adresse e-mail invalide." });
-    if (mode !== "reset" && password.length < 6) return setMsg({ kind: "err", text: "Mot de passe : 6 caractères minimum." });
+    if (mode === "signup" && password.length < 8) return setMsg({ kind: "err", text: "Mot de passe : 8 caractères minimum." });
+    if (mode === "login" && !password) return setMsg({ kind: "err", text: "Entre ton mot de passe." });
     const sb = await getSupabase(); if (!sb) return setMsg({ kind: "err", text: "Connexion indisponible pour le moment." });
     setBusy(true);
     try {
@@ -3930,7 +3989,7 @@ function AuthForm({ initialMode = "signup", onSkip, compact = false }) {
       {mode !== "reset" && (
         <div style={{ position: "relative" }}>
           <input style={{ ...S.input, paddingRight: 70 }} type={show ? "text" : "password"} autoComplete={mode === "login" ? "current-password" : "new-password"}
-            placeholder={mode === "signup" ? "Mot de passe (6 caractères min.)" : "Mot de passe"} value={password} onChange={(e) => setPassword(e.target.value)} onKeyDown={(e) => e.key === "Enter" && submit()} />
+            placeholder={mode === "signup" ? "Mot de passe (8 caractères min.)" : "Mot de passe"} value={password} onChange={(e) => setPassword(e.target.value)} onKeyDown={(e) => e.key === "Enter" && submit()} />
           <button type="button" onClick={() => setShow((v) => !v)} style={{ position: "absolute", right: 6, top: 6, bottom: 6, ...S.linkBtn, fontSize: 12.5 }}>{show ? "Masquer" : "Afficher"}</button>
         </div>
       )}
@@ -4025,7 +4084,8 @@ function Settings({ profile, setProfile, dataTabProps, onResetOnboarding, accoun
     setBgErr(""); setBgBusy(true);
     try {
       const dataUrl = await readImageCompressed(file, 1280, 0.72);
-      if (dataUrl.length > 3_500_000) { setBgErr("Image trop lourde même après compression. Essaie-en une plus petite."); }
+      if (!safeDataImg(dataUrl)) { setBgErr("Format d'image non pris en charge."); }
+      else if (dataUrl.length > 3_500_000) { setBgErr("Image trop lourde même après compression. Essaie-en une plus petite."); }
       else setProfile({ ...profile, customBg: dataUrl });
     } catch { setBgErr("Impossible de charger cette image."); }
     setBgBusy(false);
@@ -4103,7 +4163,7 @@ function Settings({ profile, setProfile, dataTabProps, onResetOnboarding, accoun
         {profile.customBg ? (
           <div>
             <div style={{ position: "relative", width: "100%", height: 120, borderRadius: 12, overflow: "hidden", border: "1px solid #2a313d", marginBottom: 10 }}>
-              <img src={profile.customBg} alt="Fond actuel" style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
+              <img src={safeDataImg(profile.customBg) || ""} alt="Fond actuel" style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
               <div style={{ position: "absolute", inset: 0, background: "linear-gradient(rgba(13,16,21,0.45), rgba(13,16,21,0.62))" }} />
               <span style={{ position: "absolute", left: 10, bottom: 8, fontSize: 11, fontWeight: 700, color: "#fff", textShadow: "0 1px 3px rgba(0,0,0,.6)" }}>Aperçu du fond</span>
             </div>
@@ -4676,6 +4736,25 @@ function buildPublicStats({ history, lifts, bw, levelInfo, overall, muscleScores
   const mus = {}; MUSCLES.forEach((m) => { if (muscleScores[m.key] > 0) mus[m.key] = Math.round(muscleScores[m.key] * 1000) / 1000; });
   return { v: 1, level: levelInfo.level, overall: Math.round(overall * 1000) / 1000, mus, ex, days, exd, n: history.length, at: Date.now() };
 }
+/* Stats publiques d'un AUTRE compte : non fiables -> nombres bornés uniquement. */
+function cleanPublicStats(st) {
+  if (st == null) return st; // null/undefined = stats privées
+  if (!isPlainObj(st)) return null;
+  const num = (v, max = 1e7) => { const n = Number(v); return Number.isFinite(n) ? Math.max(0, Math.min(n, max)) : 0; };
+  const DAY = /^\d{4}-\d{2}-\d{2}$/;
+  const numMap = (o, keyOk, max) => { const out = {}; if (isPlainObj(o)) for (const [k, v] of Object.entries(o).slice(0, 500)) if (!BAD_KEYS.has(k) && keyOk(k)) out[k] = num(v, max); return out; };
+  const ex = {};
+  if (isPlainObj(st.ex)) for (const [k, v] of Object.entries(st.ex).slice(0, 500)) {
+    if (!EX_BY_KEY[k] || !isPlainObj(v)) continue;
+    ex[k] = { s: num(v.s, 100), b: num(v.b, 2000), ...(v.w != null ? { w: num(v.w, 2000), r: num(v.r, 1000) } : {}), ...(v.t != null ? { t: num(v.t, 1e5) } : {}) };
+  }
+  const days = {};
+  if (isPlainObj(st.days)) for (const [k, v] of Object.entries(st.days).slice(0, 400)) if (DAY.test(k) && Array.isArray(v)) days[k] = [num(v[0], 1e8), num(v[1], 100), num(v[2], 1e4)];
+  const exd = {};
+  if (isPlainObj(st.exd)) for (const [k, v] of Object.entries(st.exd).slice(0, 500)) if (EX_BY_KEY[k]) exd[k] = numMap(v, (d) => DAY.test(d), 2000);
+  return { v: 1, level: Math.round(num(st.level, 1000)), overall: num(st.overall, 100), mus: numMap(st.mus, (k) => MUSCLES.some((m) => m.key === k), 100),
+    ex, days, exd, n: Math.round(num(st.n, 1e6)), at: num(st.at, 1e14) };
+}
 /* Valeur d'un participant pour un défi, à partir de ses stats publiques. */
 function challengeScore(ch, stats) {
   if (!stats) return null;
@@ -4693,7 +4772,7 @@ const METRICS = {
 
 /* ---- Accès aux données (Supabase). En test : window.__APEX_SOCIAL__ fournit une version factice. ---- */
 async function socialApi() {
-  if (typeof window !== "undefined" && window.__APEX_SOCIAL__) return window.__APEX_SOCIAL__;
+  const fakeSocial = testHook("__APEX_SOCIAL__"); if (fakeSocial) return fakeSocial;
   const sb = await getSupabase(); if (!sb) return null;
   const { data: { session } = {} } = await sb.auth.getSession(); const uid = session?.user?.id; if (!uid) return null;
   const chk = ({ data, error }) => { if (error) throw error; return data; };
@@ -4733,7 +4812,11 @@ function FriendsHub({ account, profile, setProfile, myStats, flash, goTo, sub, s
   const load = async (a = api) => {
     if (!a) return;
     try {
-      const [me, rows, challenges] = await Promise.all([a.myProfile(), a.overview(), a.challenges()]);
+      const [me, rawRows, rawChallenges] = await Promise.all([a.myProfile(), a.overview(), a.challenges()]);
+      // Données venant d'autres comptes : on ne garde que des types attendus.
+      const rows = (Array.isArray(rawRows) ? rawRows : []).map((r) => ({ ...r, pseudo: String(r?.pseudo ?? "").slice(0, 30), stats: cleanPublicStats(r?.stats) }));
+      const challenges = (Array.isArray(rawChallenges) ? rawChallenges : []).map((c) => ({ ...c, title: c?.title == null ? c?.title : String(c.title).slice(0, 80),
+        people: (Array.isArray(c?.people) ? c.people : []).map((p) => ({ ...p, pseudo: String(p?.pseudo ?? "").slice(0, 30), stats: cleanPublicStats(p?.stats) })) }));
       setState({ loading: false, me, rows, challenges, error: null });
       if (me && (profile.publicPseudo !== me.pseudo || (profile.shareStats !== false) !== me.share)) setProfile((p) => ({ ...p, publicPseudo: me.pseudo, shareStats: me.share }));
       onCounts && onCounts(rows.filter((r) => r.status === "pending" && r.incoming).length + challenges.filter((c) => c.people.some((p) => p.user_id === a.uid && p.status === "invited")).length);
@@ -5925,7 +6008,7 @@ function YoutubeImport({ onImport, onCancel }) {
     if (!vid) return;
     let dead = false; setLoading(true);
     fetch(`https://noembed.com/embed?url=${encodeURIComponent(`https://www.youtube.com/watch?v=${vid}`)}`)
-      .then((r) => r.json()).then((d) => { if (!dead && d && d.title) setTitle((t) => t || d.title); })
+      .then((r) => r.json()).then((d) => { if (!dead && d && typeof d.title === "string") setTitle((t) => t || d.title.slice(0, 60)); })
       .catch(() => {}).finally(() => { if (!dead) setLoading(false); });
     return () => { dead = true; };
   }, [vid]);
@@ -6159,6 +6242,7 @@ function MiniNum({ label, value, onChange, step = 1 }) {
    - sinon → bouton de recherche YouTube + champ pour coller le lien d'une vidéo,
      qui sera mémorisée pour toutes les prochaines séances. */
 function ExoVideoPanel({ exKey, name, vidId, onSetVid, ytUrl }) {
+  vidId = safeYtId(vidId);
   const [linkInput, setLinkInput] = useState("");
   const [err, setErr] = useState("");
   const save = () => {
@@ -6361,7 +6445,7 @@ function SessionLogger({ session, onChange, lastSessionSets, prs, muscleScores, 
 
         <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 10 }}>
           <div style={{ fontSize: 20, fontWeight: 800, flex: 1 }}>{routine.name || "Séance"}</div>
-          {routine.ytId && (
+          {safeYtId(routine.ytId) && (
             <button style={{ ...S.ytBtn, ...(showRoutineVid ? S.ytBtnOn : {}) }} onClick={() => setShowRoutineVid((v) => !v)}>▶ Vidéo de la séance</button>
           )}
         </div>
@@ -6378,7 +6462,7 @@ function SessionLogger({ session, onChange, lastSessionSets, prs, muscleScores, 
               onKeyDown={(e) => { if (e.key === "Enter" && e.currentTarget.value.trim() && onAddGym) { const g = onAddGym(e.currentTarget.value); setGym({ id: g.id, name: g.name }); setGymEdit(false); } }} />
           </div>
         )}
-        {routine.ytId && showRoutineVid && (
+        {safeYtId(routine.ytId) && showRoutineVid && (
           <div style={{ marginBottom: 12 }}>
             <div style={S.ytWrap}>
               <iframe style={S.ytFrame} src={ytEmbed(routine.ytId)} title="Vidéo de la séance"
@@ -6872,9 +6956,11 @@ function DataTab({ profile, routines, lifts, prs, history, cardio, xp, onImportB
     const rows = [["session_id", "date", "seance", "exercice", "muscle", "serie", "poids_kg", "reps", "secondes", "e1rm_kg", "poids_du_corps", "salle"]];
     history.forEach((s) => s.exercises.forEach((ex) => { const meta = EX_BY_KEY[ex.key];
       ex.sets.forEach((set, i) => rows.push([s.id, s.date, s.name || "", meta?.name || ex.key, meta?.primary || "", i + 1, set.weight || "", set.reps || "", set.secs || "", meta?.isTime ? "" : Math.round(setPerf(meta, set, Number(profile?.bodyweight) || 0)) || "", isPD(meta, set) ? "PD" : "", s.gymName || ""])); }));
-    download("apex-sessions.csv", rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(",")).join("\n"), "text/csv");
+    download("apex-sessions.csv", rows.map((r) => r.map(csvCell).join(",")).join("\n"), "text/csv");
   };
-  const readFile = (input, cb) => { const f = input.current?.files?.[0]; if (!f) return; const rd = new FileReader(); rd.onload = () => cb(rd.result); rd.readAsText(f); };
+  const readFile = (input, cb) => { const f = input.current?.files?.[0]; if (input.current) input.current.value = ""; if (!f) return;
+    if (f.size > MAX_IMPORT_BYTES) { flash("Fichier trop volumineux (25 Mo max)"); return; }
+    const rd = new FileReader(); rd.onload = () => cb(rd.result); rd.readAsText(f); };
 
   return (
     <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 16 }}>
@@ -6896,7 +6982,7 @@ function DataTab({ profile, routines, lifts, prs, history, cardio, xp, onImportB
         <div style={{ fontSize: 12.5, opacity: 0.6, marginTop: 4, lineHeight: 1.5 }}>Exporte toutes tes données (profil, records, séances, historique) pour les sauvegarder ou les transférer sur un autre appareil.</div>
         <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
           <button style={{ ...S.btnPrimary, flex: 1 }} onClick={exportBackup}>⬇ Exporter</button>
-          <input ref={fileBackup} type="file" accept=".json" style={{ display: "none" }} onChange={() => readFile(fileBackup, (txt) => { try { onImportBackup(JSON.parse(txt)); } catch { flash("Fichier invalide"); } })} />
+          <input ref={fileBackup} type="file" accept=".json" style={{ display: "none" }} onChange={() => readFile(fileBackup, (txt) => { try { onImportBackup(sanitizeJson(JSON.parse(txt))); } catch { flash("Fichier invalide"); } })} />
           <button style={{ ...S.btnGhost, flex: 1 }} onClick={() => fileBackup.current?.click()}>⬆ Importer</button>
         </div>
       </section>
@@ -6913,7 +6999,7 @@ function DataTab({ profile, routines, lifts, prs, history, cardio, xp, onImportB
       <section style={S.card}>
         <div style={S.cardTitle}>🔗 Importer une séance partagée</div>
         <div style={{ fontSize: 12.5, opacity: 0.6, marginTop: 4, lineHeight: 1.5 }}>Reçu un fichier de séance d'un ami ? Charge-le pour l'ajouter à tes séances.</div>
-        <input ref={fileRoutine} type="file" accept=".json" style={{ display: "none" }} onChange={() => readFile(fileRoutine, (txt) => { try { const d = JSON.parse(txt); if (d.routine) onImportRoutine(d.routine); else flash("Fichier de séance invalide"); } catch { flash("Fichier invalide"); } })} />
+        <input ref={fileRoutine} type="file" accept=".json" style={{ display: "none" }} onChange={() => readFile(fileRoutine, (txt) => { try { const d = sanitizeJson(JSON.parse(txt)); if (isPlainObj(d?.routine) && Array.isArray(d.routine.exercises)) onImportRoutine(d.routine); else flash("Fichier de séance invalide"); } catch { flash("Fichier invalide"); } })} />
         <button style={{ ...S.btnGhost, width: "100%", marginTop: 12 }} onClick={() => fileRoutine.current?.click()}>Charger une séance (.json)</button>
       </section>
     </div>
@@ -6926,7 +7012,7 @@ function download(filename, content, mime) {
   } catch {}
 }
 function exportRoutine(r, flash) {
-  download(`apex-seance-${(r.name || "sans-nom").replace(/\s+/g, "-")}.json`, JSON.stringify({ schema: "apex.routine.v1", routine: { name: r.name, exercises: r.exercises } }, null, 2), "application/json");
+  download(`apex-seance-${String(r.name || "sans-nom").replace(/[^\p{L}\p{N}_-]+/gu, "-").slice(0, 60)}.json`, JSON.stringify({ schema: "apex.routine.v1", routine: { name: r.name, exercises: r.exercises } }, null, 2), "application/json");
   flash && flash("Séance exportée ✓");
 }
 
