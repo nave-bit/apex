@@ -2753,6 +2753,15 @@ export default function App() {
   const [welcomeChoice, setWelcomeChoice] = useState(() => store.get("apex_welcome_choice", null));
   const [syncRetry, setSyncRetry] = useState(0);
   const consentOk = !!account && hasConsent(account);
+  // Compte sans pseudo public (créé avant cette version, ou connecté avec des données déjà présentes) :
+  // on demande un pseudo unique une fois, après la synchro.
+  const [needPseudo, setNeedPseudo] = useState(false);
+  useEffect(() => {
+    if (!account?.id || !consentOk || syncStatus !== "done" || !onboarded) { setNeedPseudo(false); return; }
+    let dead = false;
+    socialApi().then((a) => a && a.myProfile()).then((me) => { if (!dead) setNeedPseudo(!me?.pseudo); }).catch(() => {});
+    return () => { dead = true; };
+  }, [account?.id, consentOk, syncStatus, onboarded]);
   useEffect(() => {
     let unsub = null, alive = true;
     const t = setTimeout(() => alive && setAuthState((s) => (s === "checking" ? "off" : s)), 7000); // hors-ligne : on n'attend pas
@@ -3179,6 +3188,11 @@ export default function App() {
       return <Welcome onLocal={() => { setWelcomeChoice("local"); store.set("apex_welcome_choice", "local"); }} />;
     return <Onboarding account={account} onDone={(p) => { setProfile(p); setOnboarded(true); }} onImportHevy={(sessions) => importHevy(sessions)} />;
   }
+
+  if (needPseudo && account && onboarded && profile) return (
+    <PseudoGate account={account} initial={profile.pseudo}
+      onDone={(p) => { setProfile((pr) => ({ ...pr, pseudo: p, publicPseudo: p, shareStats: pr?.shareStats === true })); setNeedPseudo(false); }} />
+  );
 
   const rk = scoreToRank(overall);
   const unranked = !(overall > 0); // aucune perf enregistrée : on ne sait pas encore où te placer
@@ -4060,8 +4074,12 @@ function AuthForm({ initialMode = "signup", onSkip, compact = false }) {
         const { error } = await sb.auth.signInWithPassword({ email: email.trim(), password });
         if (error) setMsg({ kind: "err", text: frAuthError(error.message) });
       } else if (mode === "signup") {
-        const { data, error } = await sb.auth.signUp({ email: email.trim(), password, options: { emailRedirectTo: window.location.origin, data: consentPayload() } });
+        const { data, error } = await sb.auth.signUp({ email: email.trim().toLowerCase(), password, options: { emailRedirectTo: window.location.origin, data: consentPayload() } });
         if (error) setMsg({ kind: "err", text: frAuthError(error.message) });
+        // Un seul compte par e-mail : Supabase ne crée rien si l'adresse existe déjà, mais renvoie
+        // un utilisateur « vide » (sans identité) pour ne pas révéler l'existence du compte.
+        else if (data?.user && Array.isArray(data.user.identities) && data.user.identities.length === 0)
+          setMsg({ kind: "err", text: "Un compte existe déjà avec cet e-mail : connecte-toi, ou utilise « Mot de passe oublié »." });
         else if (!data?.session) setMode("confirm"); // confirmation par e-mail activée dans Supabase
       } else if (mode === "reset") {
         const { error } = await sb.auth.resetPasswordForEmail(email.trim(), { redirectTo: window.location.origin });
@@ -4167,6 +4185,50 @@ function ConsentGate({ account, setAccount }) {
           <button style={{ ...S.btnGhost, padding: 12 }} onClick={refuse}>Refuser et me déconnecter</button>
           <div style={{ fontSize: 11.5, opacity: 0.55, textAlign: "center" }}>Si tu refuses, tu peux utiliser APEX sans compte : tes données restent seulement sur cet appareil.</div>
           <PrivacyLink />
+        </div>
+      </div>
+    </div>
+  );
+}
+/* Choix obligatoire d'un pseudo public unique pour un compte qui n'en a pas encore. */
+function PseudoGate({ account, initial, onDone }) {
+  const [pseudo, setPseudo] = useState(() => cleanPseudo(initial || ""));
+  const [state, setState] = useState("idle"); // idle | invalid | checking | ok | taken | error
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    const p = cleanPseudo(pseudo);
+    if (p.length < 3) { setState(p ? "invalid" : "idle"); return; }
+    setState("checking"); let dead = false;
+    const t = setTimeout(async () => {
+      try {
+        const a = await socialApi(); if (!a) throw new Error("offline");
+        const res = await a.search(p); if (dead) return;
+        setState((res || []).some((r) => String(r?.pseudo || "").toLowerCase() === p.toLowerCase() && r?.id !== a.uid) ? "taken" : "ok");
+      } catch { if (!dead) setState("error"); }
+    }, 450);
+    return () => { dead = true; clearTimeout(t); };
+  }, [pseudo]);
+  const save = async () => {
+    const p = cleanPseudo(pseudo); if (p.length < 3) return;
+    setBusy(true);
+    try { const a = await socialApi(); if (!a) throw new Error("network"); await a.saveProfile({ pseudo: p, share: false, stats: null }); onDone(p); }
+    catch (e) { setState(/déjà pris/.test(socialErr(e)) ? "taken" : "error"); }
+    setBusy(false);
+  };
+  const msg = { invalid: ["#dc2626", "3 à 20 caractères : lettres, chiffres, _ . -"], checking: ["var(--muted-2,#8a92a0)", "Vérification…"],
+    ok: ["#16a34a", "✓ Disponible"], taken: ["#dc2626", "✗ Ce pseudo est déjà pris"], error: ["#d97706", "Impossible de vérifier (connexion ?). Réessaie."] }[state];
+  const can = cleanPseudo(pseudo).length >= 3 && ["ok", "error"].includes(state) && !busy;
+  return (
+    <div style={{ ...S.app, justifyContent: "center", padding: "0 18px" }}>
+      <style>{KEYFRAMES}</style>
+      <div style={{ maxWidth: 420, margin: "0 auto", width: "100%", padding: "calc(30px + env(safe-area-inset-top)) 0 30px" }}>
+        <div style={{ ...S.card, display: "grid", gap: 12, animation: "fadeIn .3s" }}>
+          <div style={{ fontSize: 34, textAlign: "center" }}>🏷️</div>
+          <div style={{ fontWeight: 800, fontSize: 18, textAlign: "center" }}>Choisis ton pseudo</div>
+          <div style={{ fontSize: 13, opacity: 0.75, lineHeight: 1.55, textAlign: "center" }}>C'est le nom sous lequel tes amis te trouveront. Il doit être unique.<br /><span style={{ opacity: 0.7 }}>{account?.email}</span></div>
+          <input style={S.input} value={pseudo} maxLength={20} autoCapitalize="none" autoCorrect="off" placeholder="ex. nave_92" onChange={(e) => setPseudo(cleanPseudo(e.target.value))} />
+          {msg && <div style={{ fontSize: 12.5, fontWeight: 600, color: msg[0] }}>{msg[1]}</div>}
+          <button style={{ ...S.btnPrimary, padding: 14, opacity: can ? 1 : 0.4 }} disabled={!can} onClick={save}>{busy ? "Un instant…" : "Valider"}</button>
         </div>
       </div>
     </div>
