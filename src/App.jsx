@@ -1355,6 +1355,17 @@ function RankBadge({ score, size = 64, locked = false, muscleKey = null, tierIdx
     </div>
   );
 }
+/* Badge « Non classé » : remplace l'emblème verrouillé pour un exercice ou un muscle sans rang. */
+function UnrankedBadge({ size = 40, title = "Non classé" }) {
+  return (
+    <div title={title} aria-label={title}
+      style={{ width: size, height: size, flexShrink: 0, borderRadius: "50%", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center",
+               border: `${Math.max(1.5, size * 0.045)}px dashed color-mix(in srgb, var(--muted-2,#8a92a0) 70%, transparent)`,
+               background: "color-mix(in srgb, var(--muted-2,#8a92a0) 10%, transparent)", color: "var(--muted-2,#8a92a0)", lineHeight: 1 }}>
+      <span style={{ fontSize: Math.max(9, size * 0.32), fontWeight: 900, letterSpacing: 0.5 }}>NC</span>
+    </div>
+  );
+}
 /* ===================== RECORDS & BARRE DE RANG PAR EXO ================= */
 const ExoCtx = createContext(null);
 /* Pour chaque exo : PR poids (avec ses reps), PR reps (avec son poids), meilleur temps. */
@@ -4298,7 +4309,7 @@ function Leaderboard({ me, friends, onCompare, goAmis }) {
   return (
     <section style={{ ...S.card, display: "grid", gap: 10 }}>
       <Seg items={[["general", "Général"], ["muscle", "Muscle"], ["exo", "Exo"]]} value={mode} onChange={setMode} />
-      {mode === "muscle" && <div style={S.chipScroll}>{MUSCLES.map((m) => <button key={m.key} onClick={() => setMuscle(m.key)} style={{ ...S.chipBtn, ...(muscle === m.key ? S.chipBtnOn : {}) }}>{m.label}</button>)}</div>}
+      {mode === "muscle" && <div className="apx-chips" style={S.chipScroll}>{MUSCLES.map((m) => <button key={m.key} onClick={() => setMuscle(m.key)} style={{ ...S.chipBtn, ...(muscle === m.key ? S.chipBtnOn : {}) }}>{m.label}</button>)}</div>}
       {mode === "exo" && (exOptions.length ? <select style={S.input} value={ek} onChange={(e) => setExKey(e.target.value)}>{exOptions.map((k) => <option key={k} value={k}>{EX_BY_KEY[k].name}</option>)}</select> : <div style={{ fontSize: 13, opacity: 0.6 }}>Pas encore d'exos renseignés.</div>)}
       <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 6 }}>
         {ranked.map(({ p, v }, i) => { const rec = mode === "exo" ? p.stats?.ex?.[ek] : null; const ex = EX_BY_KEY[ek]; return (
@@ -4431,7 +4442,7 @@ function ChallengeCreate({ friends, onClose, onCreate }) {
         </div>
         {metric === "e1rm" && <select style={{ ...S.input, marginBottom: 12 }} value={exKey} onChange={(e) => setExKey(e.target.value)}>{mainEx.map((e) => <option key={e.key} value={e.key}>{e.name}</option>)}</select>}
         <div style={S.miniLabel}>Période</div>
-        <div style={{ ...S.chipScroll, margin: "6px 0 8px" }}>{Object.entries(ranges).map(([k, r]) => <button key={k} onClick={() => setPeriod(k)} style={{ ...S.chipBtn, ...(period === k ? S.chipBtnOn : {}) }}>{r[2]}</button>)}</div>
+        <div className="apx-chips" style={{ ...S.chipScroll, margin: "6px 0 8px" }}>{Object.entries(ranges).map(([k, r]) => <button key={k} onClick={() => setPeriod(k)} style={{ ...S.chipBtn, ...(period === k ? S.chipBtnOn : {}) }}>{r[2]}</button>)}</div>
         {period === "custom" ? (
           <div style={{ display: "flex", gap: 8, marginBottom: 12 }}>
             <label style={{ flex: 1, minWidth: 0 }}><span style={S.obLabel}>Début</span><input type="date" style={S.input} value={start} onChange={(e) => setStart(e.target.value)} /></label>
@@ -4461,7 +4472,7 @@ function ChallengeCreate({ friends, onClose, onCreate }) {
    Chaque onglet a au plus une barre de sous-onglets (contrôle segmenté). */
 function Seg({ items, value, onChange }) {
   return (
-    <div style={S.seg}>
+    <div className="apx-seg" style={S.seg}>
       {items.map(([k, l]) => <button key={k} onClick={() => onChange(k)} style={{ ...S.segBtn, ...(value === k ? S.segBtnOn : {}) }}>{l}</button>)}
     </div>
   );
@@ -4508,6 +4519,34 @@ function Home({ profile, overall, muscleScores, levelInfo, totalXp, xpNow, histo
   const weekCount = history.filter((s) => (Date.now() - +new Date(s.date)) / 864e5 <= 7).length;
   return (
     <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 14 }}>
+      {/* carte héros (compacte) */}
+      <section style={{ ...S.card, ...S.heroCard, padding: 16 }}>
+        <div style={{ display: "flex", gap: 14, alignItems: "center" }}>
+          <div style={{ flex: 1, minWidth: 0, display: "grid", gap: 10 }}>
+            <div style={{ fontWeight: 900, fontSize: 20, lineHeight: 1.1 }}>Salut {profile.pseudo || "athlète"} 👋</div>
+            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+              <RankBadge score={overall} size={44} locked={!(overall > 0)} />
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ fontWeight: 800, color: overall > 0 ? rk.tier.glow : "var(--muted-2,#8a92a0)", fontSize: 14 }}>{overall > 0 ? rk.label : "Non classé — enregistre une perf pour être placé"}</div>
+                <div style={S.track}><div style={{ ...S.trackFill, width: `${overall > 0 ? Math.round(rk.pct * 100) : 0}%`, background: `linear-gradient(90deg, ${rk.tier.color}, ${rk.tier.glow})` }} /></div>
+              </div>
+            </div>
+            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+              <div style={{ ...S.levelChip }}>NIV <b style={{ fontSize: 16, color: "#ffb55c" }}>{levelInfo.level}</b></div>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ fontSize: 10.5, opacity: 0.6, fontVariantNumeric: "tabular-nums" }}>{Math.round(levelInfo.into)} / {levelInfo.need} XP</div>
+                <div style={{ ...S.track, marginTop: 3 }}><div style={{ ...S.trackFill, width: `${Math.round(levelInfo.pct * 100)}%`, background: "linear-gradient(90deg,#ffb55caa,#ffb55c)" }} /></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(3,1fr)", gap: 8, marginTop: 14 }}>
+          <div style={S.statTile}><div style={S.statVal}>{weekCount}</div><div style={S.statLbl}>séances / 7 j</div></div>
+          <div style={S.statTile}><div style={S.statVal}>{history.length}</div><div style={S.statLbl}>séances au total</div></div>
+          <div style={S.statTile}><div style={S.statVal}>{loggedCount}</div><div style={S.statLbl}>exos classés</div></div>
+        </div>
+      </section>
+
       {/* à vérifier */}
       {alertIds.length > 0 && (
         <section style={{ ...S.card, ...S.alertCard }}>
@@ -4551,33 +4590,6 @@ function Home({ profile, overall, muscleScores, levelInfo, totalXp, xpNow, histo
         )}
       </section>
 
-      {/* carte héros (compacte) */}
-      <section style={{ ...S.card, ...S.heroCard, padding: 16 }}>
-        <div style={{ display: "flex", gap: 14, alignItems: "center" }}>
-          <div style={{ flex: 1, minWidth: 0, display: "grid", gap: 10 }}>
-            <div style={{ fontWeight: 900, fontSize: 20, lineHeight: 1.1 }}>Salut {profile.pseudo || "athlète"} 👋</div>
-            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-              <RankBadge score={overall} size={44} locked={!(overall > 0)} />
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ fontWeight: 800, color: overall > 0 ? rk.tier.glow : "var(--muted-2,#8a92a0)", fontSize: 14 }}>{overall > 0 ? rk.label : "Non classé — enregistre une perf pour être placé"}</div>
-                <div style={S.track}><div style={{ ...S.trackFill, width: `${overall > 0 ? Math.round(rk.pct * 100) : 0}%`, background: `linear-gradient(90deg, ${rk.tier.color}, ${rk.tier.glow})` }} /></div>
-              </div>
-            </div>
-            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-              <div style={{ ...S.levelChip }}>NIV <b style={{ fontSize: 16, color: "#ffb55c" }}>{levelInfo.level}</b></div>
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ fontSize: 10.5, opacity: 0.6, fontVariantNumeric: "tabular-nums" }}>{Math.round(levelInfo.into)} / {levelInfo.need} XP</div>
-                <div style={{ ...S.track, marginTop: 3 }}><div style={{ ...S.trackFill, width: `${Math.round(levelInfo.pct * 100)}%`, background: "linear-gradient(90deg,#ffb55caa,#ffb55c)" }} /></div>
-              </div>
-            </div>
-          </div>
-        </div>
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(3,1fr)", gap: 8, marginTop: 14 }}>
-          <div style={S.statTile}><div style={S.statVal}>{weekCount}</div><div style={S.statLbl}>séances / 7 j</div></div>
-          <div style={S.statTile}><div style={S.statVal}>{history.length}</div><div style={S.statLbl}>séances au total</div></div>
-          <div style={S.statTile}><div style={S.statVal}>{loggedCount}</div><div style={S.statLbl}>exos classés</div></div>
-        </div>
-      </section>
 
       <section style={S.card}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
@@ -4614,9 +4626,9 @@ function Home({ profile, overall, muscleScores, levelInfo, totalXp, xpNow, histo
             const s = muscleScores[m.key]; const p = rankProgress(s);
             return (
               <div key={m.key} style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                <RankBadge score={s} size={26} locked={!(s > 0)} muscleKey={m.key} />
+                {s > 0 ? <RankBadge score={s} size={26} muscleKey={m.key} /> : <UnrankedBadge size={26} />}
                 <span style={{ fontSize: 12.5, flex: 1 }}>{m.label}</span>
-                <span style={{ fontSize: 11, fontWeight: 700, color: s > 0 ? p.tier.glow : "var(--muted-2,#8a92a0)" }}>{s > 0 ? `${p.tier.label[0]}${p.sub}` : "—"}</span>
+                <span style={{ fontSize: 11, fontWeight: 700, color: s > 0 ? p.tier.glow : "var(--muted-2,#8a92a0)" }}>{s > 0 ? `${p.tier.label[0]}${p.sub}` : "NC"}</span>
               </div>
             );
           })}
@@ -4806,7 +4818,8 @@ function ProfilHub({ sub, setSub, profile, setProfile, muscleScores, bw, overall
         </div>
         <RankBadge score={overall} size={48} />
       </section>
-      <Seg items={[["rangs", "Rangs"], ["badges", "Badges"], ["mesures", "Mesures"], ["nutrition", "Nutrition"], ["parametres", "Réglages"]]} value={sub} onChange={setSub} />
+      <Seg items={[["rangs", "Rangs"], ["badges", "Badges"], ["mesures", "Mesures"], ["nutrition", "Nutrition"], ["parametres", "Réglages"], ["suggestion", "💡 Suggestion"]]} value={sub} onChange={setSub} />
+      {sub === "suggestion" && <SuggestionTab profile={profile} account={account} flash={flash} />}
       {sub === "rangs" && <>
         <section style={{ ...S.card, display: "flex", justifyContent: "center" }}><Avatar muscleScores={muscleScores} size={170} /></section>
         <RanksTab muscleScores={muscleScores} bw={bw} />
@@ -4821,6 +4834,47 @@ function ProfilHub({ sub, setSub, profile, setProfile, muscleScores, bw, overall
 }
 
 /* --------------------------- EXERCICES (hub) ------------------------- */
+/* ------------------------------ SUGGESTION ------------------------------ */
+/* Envoie une suggestion par e-mail : ouvre l'application mail de l'appareil avec le message prêt
+   (l'appli n'a pas de serveur d'envoi). Adresse et copie du message en secours. */
+const SUGGESTION_EMAIL = "apexgymrank@gmail.com";
+function SuggestionTab({ profile, account, flash }) {
+  const [kind, setKind] = useState("idee");
+  const [text, setText] = useState("");
+  const [sentOnce, setSentOnce] = useState(false);
+  const kinds = [["idee", "💡 Idée"], ["bug", "🐞 Bug"], ["exo", "🏋️ Exercice manquant"], ["autre", "💬 Autre"]];
+  const label = kinds.find((k) => k[0] === kind)?.[1].replace(/^\S+\s/, "") || "Suggestion";
+  const subject = `[APEX] ${label}${profile?.pseudo ? ` — ${profile.pseudo}` : ""}`;
+  const body = `${text.trim()}\n\n—\nPseudo : ${profile?.pseudo || "—"}${account?.email ? `\nCompte : ${account.email}` : ""}\nAppareil : ${typeof navigator !== "undefined" ? navigator.userAgent : ""}`;
+  const href = `mailto:${SUGGESTION_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+  const ok = text.trim().length >= 5;
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(`À : ${SUGGESTION_EMAIL}\nObjet : ${subject}\n\n${body}`); flash && flash("Message copié ✓"); }
+    catch { flash && flash(`Écris-nous à ${SUGGESTION_EMAIL}`); }
+  };
+  return (
+    <section style={S.card}>
+      <div style={S.cardTitle}>💡 Une idée, un bug ?</div>
+      <div style={{ fontSize: 13, opacity: 0.7, marginTop: 4, lineHeight: 1.5 }}>Dis-nous ce qu'on peut améliorer. Ton message est envoyé à l'équipe APEX ({SUGGESTION_EMAIL}).</div>
+      <div className="apx-chips" style={S.chipScroll}>
+        {kinds.map(([k, l]) => <button key={k} onClick={() => setKind(k)} style={{ ...S.chipBtn, ...(kind === k ? S.chipBtnOn : {}) }}>{l}</button>)}
+      </div>
+      <textarea value={text} onChange={(e) => setText(e.target.value.slice(0, 3000))} rows={6}
+        placeholder={kind === "bug" ? "Que s'est-il passé ? Sur quel écran ?" : kind === "exo" ? "Quel exercice manque ? (nom, matériel…)" : "Ton idée en quelques mots…"}
+        style={{ ...S.input, marginTop: 12, minHeight: 130, resize: "vertical", fontFamily: "inherit", lineHeight: 1.5 }} />
+      <div style={{ fontSize: 11, opacity: 0.45, textAlign: "right", marginTop: 4 }}>{text.length}/3000</div>
+      <a href={ok ? href : undefined} onClick={(e) => { if (!ok) { e.preventDefault(); flash && flash("Écris quelques mots d'abord"); return; } setSentOnce(true); }}
+        style={{ ...S.btnPrimary, display: "block", textAlign: "center", textDecoration: "none", marginTop: 10, padding: 14, opacity: ok ? 1 : 0.5 }}>
+        ✉️ Envoyer ma suggestion
+      </a>
+      {sentOnce && <div style={{ fontSize: 12.5, opacity: 0.75, marginTop: 10, lineHeight: 1.5 }}>
+        Ton application mail s'est ouverte avec le message prêt : il ne reste qu'à appuyer sur Envoyer. Rien ne s'est ouvert ?
+        <button onClick={copy} style={{ ...S.linkBtn, marginLeft: 4 }}>Copier le message</button> et envoie-le à <b>{SUGGESTION_EMAIL}</b>.
+      </div>}
+    </section>
+  );
+}
+
 function ExosHub({ sub, setSub, exoProps, bestProps, onOpen }) {
   return (
     <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 14 }}>
@@ -5118,9 +5172,12 @@ function ExoByMuscle({ lifts, prs, bw, exoCount, exPhotos, onSetPhoto, onOpen, t
         <div onClick={() => onOpen && onOpen(ex.key)} style={{ display: "flex", alignItems: "center", gap: 12, cursor: "pointer" }}>
           <ExoThumb exKey={ex.key} photo={exPhotos && exPhotos[ex.key]} size={44} editable onPhoto={onSetPhoto} />
           <div style={{ flex: 1 }}><div style={{ fontWeight: 700, fontSize: 14 }}>{ex.name}{ex.perHand ? <span style={{ fontSize: 11, opacity: 0.5, fontWeight: 500 }}> /main</span> : null}</div>
-            <div style={{ fontSize: 11.5, opacity: 0.55, marginBottom: 4 }}>{ex.bw ? <span style={S.pdTag}>PD</span> : null}{rec?.best1RM ? (ex.isTime ? `Record : ${Math.round(rec.best1RM)}s` : `1RM estimé : ${fmt1RM(ex, rec.best1RM)}`) : (ex.equipment ? ex.equipment : "Aucune donnée")}{exoCount(ex.key) > 0 ? ` · fait ${exoCount(ex.key)}×` : ""}</div>
-            <ExoPR exKey={ex.key} showBadge={false} /></div>
-          <RankBadge score={score} size={40} locked={!rec?.best1RM} muscleKey={ex.primary} />
+            <div style={{ fontSize: 11.5, opacity: 0.55, marginBottom: 4 }}>{ex.bw ? <span style={S.pdTag}>PD</span> : null}{rec?.best1RM ? (ex.isTime ? `Record : ${Math.round(rec.best1RM)}s` : `1RM estimé : ${fmt1RM(ex, rec.best1RM)}`) : (ex.equipment ? ex.equipment : "Pas encore classé")}{exoCount(ex.key) > 0 ? ` · fait ${exoCount(ex.key)}×` : ""}</div>
+            {rec?.best1RM ? <ExoPR exKey={ex.key} showBadge={false} />
+              : <span style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 11.5, fontWeight: 700, padding: "3px 9px", borderRadius: 20,
+                               background: "color-mix(in srgb, var(--accent,#e0245e) 10%, transparent)", color: "var(--accent,#e0245e)" }}>
+                  ＋ Fais une série pour le classer</span>}</div>
+          {rec?.best1RM ? <RankBadge score={score} size={40} muscleKey={ex.primary} /> : <UnrankedBadge size={42} />}
         </div>
         {rec?.best1RM ? <ExoRankBar exKey={ex.key} style={{ marginTop: 10 }} /> : null}
       </div>
@@ -5132,14 +5189,14 @@ function ExoByMuscle({ lifts, prs, bw, exoCount, exPhotos, onSetPhoto, onOpen, t
       {/* recherche + filtres */}
       <section style={S.card}>
         <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="🔍 Rechercher un exercice…" style={S.input} />
-        <div style={S.chipScroll}>
+        <div className="apx-chips" style={S.chipScroll}>
           {MUSCLES.map((m) => (
             <button key={m.key} onClick={() => toggleFilter(m.key)} style={{ ...S.chipBtn, ...(filterMuscles.includes(m.key) ? S.chipBtnOn : {}) }}>{m.label}</button>
           ))}
           {searching && <button onClick={() => { setSearch(""); setFilterMuscles([]); setTierFilter([]); }} style={{ ...S.chipBtn, color: "#ef4444" }}>✕ Effacer</button>}
         </div>
         <div style={{ fontSize: 11.5, opacity: 0.55, marginTop: 10, fontWeight: 700 }}>Mes exercices par rang</div>
-        <div style={S.chipScroll}>
+        <div className="apx-chips" style={S.chipScroll}>
           {TIERS.map((t, i) => (
             <button key={t.key} onClick={() => toggleTier(i)} disabled={!tierCounts[i] && !tierFilter.includes(i)}
               style={{ ...S.chipBtn, display: "inline-flex", alignItems: "center", gap: 5, opacity: tierCounts[i] || tierFilter.includes(i) ? 1 : 0.4,
@@ -5463,7 +5520,7 @@ function RoutineEditor({ routine, onSave, onCancel, exPhotos, onSetPhoto }) {
         {picker && (
           <div style={{ marginTop: 10 }}>
             <input value={pSearch} onChange={(e) => setPSearch(e.target.value)} placeholder="🔍 Rechercher un exercice…" style={S.input} />
-            <div style={S.chipScroll}>
+            <div className="apx-chips" style={S.chipScroll}>
               {MUSCLES.map((m) => <button key={m.key} onClick={() => setPMuscle(pMuscle === m.key ? null : m.key)} style={{ ...S.chipBtn, ...(pMuscle === m.key ? S.chipBtnOn : {}) }}>{m.label}</button>)}
             </div>
             <div style={{ marginTop: 10, display: "grid", gap: 12 }}>
@@ -5912,7 +5969,7 @@ function SessionLogger({ session, onChange, lastSessionSets, prs, muscleScores, 
                 <button style={{ ...S.btnGhost, padding: "4px 10px", fontSize: 12 }} onClick={() => { setAddOpen(false); setAddSearch(""); setAddMuscle(null); }}>Fermer</button>
               </div>
               <input value={addSearch} onChange={(e) => setAddSearch(e.target.value)} placeholder="🔍 Rechercher un exercice…" style={S.input} autoFocus />
-              <div style={S.chipScroll}>
+              <div className="apx-chips" style={S.chipScroll}>
                 {MUSCLES.map((m) => <button key={m.key} onClick={() => setAddMuscle(addMuscle === m.key ? null : m.key)} style={{ ...S.chipBtn, ...(addMuscle === m.key ? S.chipBtnOn : {}) }}>{m.label}</button>)}
               </div>
               <div style={{ marginTop: 10, display: "grid", gap: 6, maxHeight: 300, overflowY: "auto" }}>
@@ -6488,6 +6545,11 @@ const S = {
   gymChip: { display: "inline-flex", alignItems: "center", gap: 4, padding: "5px 11px", borderRadius: 99, background: "var(--chip-bg,rgba(255,255,255,.05))", border: "1px solid var(--card-border,#1f2530)", fontSize: 12.5, fontWeight: 700 },
 };
 const KEYFRAMES = `
+  /* PC (souris) : les rangées de puces et d'onglets passent à la ligne au lieu de déborder sans pouvoir défiler */
+  @media (hover: hover) and (pointer: fine) {
+    .apx-chips { flex-wrap: wrap !important; overflow-x: visible !important; row-gap: 6px; }
+    .apx-seg { flex-wrap: wrap !important; overflow-x: visible !important; }
+  }
   @keyframes float { 0%,100%{transform:translateY(0)} 50%{transform:translateY(-6px)} }
   @keyframes fadeIn { from{opacity:0} to{opacity:1} }
   @keyframes popIn { from{opacity:0;transform:scale(.8)} to{opacity:1;transform:scale(1)} }
