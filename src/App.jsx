@@ -1550,26 +1550,17 @@ function Toast({ msg }) { return msg ? <div style={S.toast}>{msg}</div> : null; 
 /* ============================== APP =================================== */
 
 /* ============================== APP =================================== */
-// Logo APEX (emblème "sommet/pic" — remplace l'ancien logo diamant)
-function ApexMark({ size = 120 }) {
-  const h = Math.round((size * 110) / 120);
-  return (
-    <svg width={size} height={h} viewBox="0 0 120 110" xmlns="http://www.w3.org/2000/svg" style={{ display: "block" }}>
-      <defs>
-        <linearGradient id="apexGrad" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stopColor="#9fe2ff" /><stop offset="1" stopColor="#3f6dff" />
-        </linearGradient>
-        <filter id="apexGlow" x="-40%" y="-40%" width="180%" height="180%">
-          <feGaussianBlur stdDeviation="2.2" result="b" /><feMerge><feMergeNode in="b" /><feMergeNode in="SourceGraphic" /></feMerge>
-        </filter>
-      </defs>
-      <path d="M60 4 L75 22 L67 22 L60 14 L53 22 L45 22 Z" fill="url(#apexGrad)" opacity="0.85" />
-      <g filter="url(#apexGlow)">
-        <path d="M60 26 L108 100 L84 100 L60 62 L36 100 L12 100 Z" fill="url(#apexGrad)" stroke="#cfe6ff" strokeWidth="1.2" strokeLinejoin="round" />
-      </g>
-      <path d="M44 84 L76 84 L70 74 L50 74 Z" fill="#e0245e" />
-    </svg>
-  );
+// Logos APEX (fichiers dans /public) :
+//   logo-splash.webp   -> écrans de chargement
+//   logo-wordmark.webp -> logo horizontal affiché dans l'appli
+//   icon-*.png / apple-touch-icon.png -> icône sur le téléphone (manifest.json, index.html)
+const LOGO_SPLASH = "/logo-splash.webp";
+const LOGO_WORDMARK = "/logo-wordmark.webp";
+function ApexWordmark({ height = 24, style }) {
+  return <img src={LOGO_WORDMARK} alt="APEX" draggable={false} style={{ height, width: "auto", display: "block", ...style }} />;
+}
+function ApexSplashLogo({ size = 160, style }) {
+  return <img src={LOGO_SPLASH} alt="APEX" draggable={false} style={{ width: size, height: size, display: "block", borderRadius: size * 0.18, ...style }} />;
 }
 
 function SplashScreen({ onDone }) {
@@ -1585,7 +1576,7 @@ function SplashScreen({ onDone }) {
       style={{
         position: "fixed", inset: 0, zIndex: 99999, cursor: "pointer",
         display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 16,
-        background: "radial-gradient(820px 560px at 50% 38%, #18233e 0%, #0c0f16 58%, #08090d 100%)",
+        background: "#000",
         opacity: leaving ? 0 : 1, transition: "opacity .42s ease",
         fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif", textAlign: "center", padding: 24,
       }}>
@@ -1598,15 +1589,11 @@ function SplashScreen({ onDone }) {
         @keyframes apxTag { 0%{opacity:0;transform:translateY(8px)} 100%{opacity:1;transform:translateY(0)} }
       `}</style>
       <div style={{ animation: "apxLogoIn .8s cubic-bezier(.2,.85,.25,1) both" }}>
-        <span style={{ display: "block", animation: "apxFloat 3s ease-in-out .8s infinite, apxGlow 2.6s ease-in-out .8s infinite" }}>
-          <ApexMark size={150} />
-        </span>
+        <img src={LOGO_SPLASH} alt="APEX" draggable={false}
+             style={{ display: "block", width: "min(78vw, 340px)", height: "auto", animation: "apxFloat 3s ease-in-out .8s infinite" }} />
       </div>
-      <div style={{ fontSize: 42, fontWeight: 900, color: "#fff", lineHeight: 1, animation: "apxWord .9s ease .3s both" }}>
-        <span style={{ color: "#e0245e" }}>A</span>PEX
-      </div>
-      <div style={{ height: 2, borderRadius: 2, background: "linear-gradient(90deg, transparent, #6e96ff, transparent)", animation: "apxBar .8s ease .65s both" }} />
-      <div style={{ fontSize: 15, fontWeight: 600, letterSpacing: 2, textTransform: "uppercase", color: "#8fb0ff", animation: "apxTag .9s ease .95s both" }}>
+      <div style={{ height: 2, borderRadius: 2, background: "linear-gradient(90deg, transparent, #7c3aed, transparent)", animation: "apxBar .8s ease .65s both" }} />
+      <div style={{ fontSize: 15, fontWeight: 600, letterSpacing: 2, textTransform: "uppercase", color: "#a78bfa", animation: "apxTag .9s ease .95s both" }}>
         Deviens ta légende
       </div>
     </div>
@@ -2195,7 +2182,7 @@ function AppMain() {
             <button type="button" aria-label="Retour à l'accueil" title="Accueil"
                     onClick={() => { setExoDetail(null); setLiveOpen(false); setTab("accueil"); try { window.scrollTo({ top: 0, behavior: "smooth" }); } catch {} }}
                     style={{ ...S.logo, background: "none", border: "none", padding: 0, margin: 0, color: "inherit", cursor: "pointer", fontFamily: "inherit", lineHeight: 1.15 }}>
-              <span style={{ color: "#e0245e" }}>A</span>PEX
+              <ApexWordmark height={24} />
             </button>
             <span style={{ ...S.tagline, opacity: 0.5 }}>{profile.pseudo || "athlète"}</span>
           </div>
@@ -2498,8 +2485,7 @@ function Onboarding({ onDone, onImportHevy, account }) {
       <style>{KEYFRAMES}</style>
       <div style={{ maxWidth: 420, margin: "0 auto", width: "100%", padding: "40px 0" }}>
         <div style={{ textAlign: "center", marginBottom: 28 }}>
-          <div style={{ margin: "0 auto 10px", display: "flex", justifyContent: "center", filter: "drop-shadow(0 4px 14px rgba(80,140,255,.4))" }}><ApexMark size={92} /></div>
-          <div style={{ ...S.logo, fontSize: 38, marginBottom: 6 }}><span style={{ color: "#e0245e" }}>A</span>PEX</div>
+          <div style={{ display: "flex", justifyContent: "center", marginBottom: 12 }}><ApexWordmark height={64} /></div>
           <div style={{ opacity: 0.55, fontSize: 14 }}>Mesure ton physique, monte en rang.</div>
         </div>
 
@@ -3228,8 +3214,7 @@ function Welcome({ onLocal }) {
       <style>{KEYFRAMES}</style>
       <div style={{ maxWidth: 420, margin: "0 auto", width: "100%", padding: "calc(30px + env(safe-area-inset-top)) 0 30px" }}>
         <div style={{ textAlign: "center", marginBottom: 22 }}>
-          <div style={{ margin: "0 auto 10px", display: "flex", justifyContent: "center", filter: "drop-shadow(0 4px 14px rgba(80,140,255,.4))" }}><ApexMark size={84} /></div>
-          <div style={{ ...S.logo, fontSize: 36, marginBottom: 6 }}><span style={{ color: "#e0245e" }}>A</span>PEX</div>
+          <div style={{ display: "flex", justifyContent: "center", marginBottom: 12 }}><ApexWordmark height={64} /></div>
           <div style={{ opacity: 0.6, fontSize: 14 }}>Mesure ton physique, monte en rang.</div>
         </div>
         {view === "choose" ? (
@@ -3256,7 +3241,7 @@ function FullLoader({ text, onRetry, onSkip }) {
   return (
     <div style={{ ...S.app, justifyContent: "center", alignItems: "center", padding: 24, textAlign: "center" }}>
       <style>{KEYFRAMES}</style>
-      <div style={{ animation: "float 2.4s ease-in-out infinite" }}><ApexMark size={72} /></div>
+      <div style={{ animation: "float 2.4s ease-in-out infinite" }}><ApexSplashLogo size={150} /></div>
       <div style={{ marginTop: 16, fontWeight: 700, opacity: 0.75 }}>{text}</div>
       {onRetry && <button style={{ ...S.btnPrimary, marginTop: 16 }} onClick={onRetry}>Réessayer</button>}
       {onSkip && <button style={{ ...S.linkBtn, marginTop: 8 }} onClick={onSkip}>Continuer quand même</button>}

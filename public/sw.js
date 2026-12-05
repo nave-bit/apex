@@ -5,8 +5,8 @@
       - Fichiers de l'appli (/assets/…, nommés avec un hash) : cache d'abord.
       - Supabase (synchro) et YouTube : jamais mis en cache.
    2) Notifications de fin de repos. */
-const CACHE = "apex-v6";
-const CORE = ["/", "/manifest.json", "/exercices.json", "/icon.svg", "/apple-touch-icon.png", "/icon-192.png", "/icon-512.png"];
+const CACHE = "apex-v7";
+const CORE = ["/", "/manifest.json", "/exercices.json", "/favicon-32.png", "/apple-touch-icon.png", "/icon-192.png", "/icon-512.png", "/icon-maskable-512.png", "/logo-splash.webp", "/logo-wordmark.webp"];
 const assetsIn = (html) => [...new Set((html.match(/\/assets\/[^"'\s)]+/g) || []))];
 
 // Met en cache la page + tous les fichiers qu'elle référence.
