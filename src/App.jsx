@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo, useRef, useContext, createContext 
 import { TIERS as RANK_TIERS } from "./ranks/config.js";
 import { challengeFor, formatTarget, computeAllViews, reconcileRanks, startChallenge, abandonChallenge, migrateRanks, mergeRanks, rankDates } from "./ranks/engine.js";
 import RankChallenges from "./ranks/RankChallenges.jsx";
+import ChallengePage from "./ranks/ChallengePage.jsx";
 
 /* ----------------------------- SÉCURITÉ -------------------------------- */
 // Les points d'entrée de test (window.__APEX_*) ne sont actifs qu'en dev ou si le
@@ -1215,6 +1216,7 @@ async function shareRankImage(tier, sub, name) {
 
 /* Fiche détaillée d'un rang : emblème en grand, devise, progression, navigation. */
 function RankDetailModal({ tierIdx, muscleKey, onClose, onNav, unlockedIdx, rankDates, muscleScores, overall, lifts, bw, profile, flash }) {
+  const rankCtx = useContext(RankCtx);
   const tier = TIERS[tierIdx];
   const locked = tierIdx > unlockedIdx;
   const curScore = muscleKey ? (muscleScores[muscleKey] || 0) : overall;
@@ -1281,26 +1283,17 @@ function RankDetailModal({ tierIdx, muscleKey, onClose, onNav, unlockedIdx, rank
           </div>
         )}
 
-        {/* comment progresser */}
-        {tips.length > 0 && (
-          <div style={{ marginTop: 14, textAlign: "left" }}>
-            <div style={{ ...S.miniLabel, marginBottom: 6 }}>Le plus rapide pour monter</div>
-            <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 6 }}>
-              {tips.map((t) => (
-                <div key={t.ex.key} style={{ ...S.exoInner, padding: "8px 10px", fontSize: 12.5 }}>
-                  <b>{t.ex.name}</b>
-                  <div style={{ opacity: 0.7, marginTop: 2 }}>
-                    {t.isTime ? `Tiens ${t.target1RM}s` : `Atteins ${t.target1RM} kg`} (1RM) → <span style={{ color: "var(--accent-glow,#ff5c8a)" }}>{t.nextLabel}</span>
-                    {t.delta > 0 && <span style={{ opacity: 0.75 }}> · +{t.delta}{t.isTime ? "s" : " kg"}</span>}
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
+        {/* comment progresser : désormais via la page « Défi de rang » (bouton ci-dessous) */}
 
+        {rankCtx?.openChallenge && (
+          <button style={{ ...S.btnPrimary, width: "100%", marginTop: 14, padding: 14, fontSize: 15,
+                           background: "linear-gradient(135deg, #7c3aed, #a78bfa)", boxShadow: "0 8px 22px -8px #7c3aed" }}
+                  onClick={() => rankCtx.openChallenge(muscleKey)}>
+            ⚔️ Défi de rang
+          </button>
+        )}
         {!locked && (
-          <button style={{ ...S.btnGhost, width: "100%", marginTop: 14 }}
+          <button style={{ ...S.btnGhost, width: "100%", marginTop: 10 }}
                   onClick={async () => { const r = await shareRankImage(tier, isCurrent ? cur.sub : 0, profile?.name); flash && flash(r === "shared" ? "Partagé ✓" : r === "downloaded" ? "Image enregistrée ✓" : "Partage indisponible"); }}>
             📤 Partager mon rang
           </button>
@@ -1560,7 +1553,11 @@ function ApexWordmark({ height = 24, style }) {
   return <img src={LOGO_WORDMARK} alt="APEX" draggable={false} style={{ height, width: "auto", display: "block", ...style }} />;
 }
 function ApexSplashLogo({ size = 160, style }) {
-  return <img src={LOGO_SPLASH} alt="APEX" draggable={false} style={{ width: size, height: size, display: "block", borderRadius: size * 0.18, ...style }} />;
+  return (
+    <div style={{ width: size, height: size, borderRadius: size * 0.18, background: "#000", display: "flex", alignItems: "center", justifyContent: "center", ...style }}>
+      <img src={LOGO_SPLASH} alt="APEX" draggable={false} style={{ width: "72%", height: "auto", display: "block", filter: "drop-shadow(0 0 10px rgba(139,92,246,.9))" }} />
+    </div>
+  );
 }
 
 function SplashScreen({ onDone }) {
@@ -1575,14 +1572,18 @@ function SplashScreen({ onDone }) {
     <div onClick={skip} role="button" aria-label="Passer"
       style={{
         position: "fixed", inset: 0, zIndex: 99999, cursor: "pointer",
-        display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 16,
-        background: "#000",
+        display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 10,
+        background: "radial-gradient(420px 360px at 50% 46%, rgba(124,58,237,.38) 0%, rgba(124,58,237,.10) 45%, #000 75%)",
         opacity: leaving ? 0 : 1, transition: "opacity .42s ease",
         fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif", textAlign: "center", padding: 24,
       }}>
       <style>{`
         @keyframes apxLogoIn { 0%{opacity:0;transform:translateY(16px) scale(.8)} 60%{opacity:1} 100%{opacity:1;transform:translateY(0) scale(1)} }
         @keyframes apxFloat { 0%,100%{transform:translateY(0)} 50%{transform:translateY(-7px)} }
+        @keyframes apxPurpleGlow {
+          0%,100% { filter: drop-shadow(0 0 6px #c4b5fd) drop-shadow(0 0 18px #8b5cf6) drop-shadow(0 0 42px #7c3aed) drop-shadow(0 0 80px rgba(124,58,237,.9)); }
+          50%     { filter: drop-shadow(0 0 10px #ddd6fe) drop-shadow(0 0 28px #a78bfa) drop-shadow(0 0 64px #8b5cf6) drop-shadow(0 0 120px #7c3aed); }
+        }
         @keyframes apxGlow { 0%,100%{filter:drop-shadow(0 0 8px rgba(110,150,255,.4))} 50%{filter:drop-shadow(0 0 26px rgba(110,150,255,.85))} }
         @keyframes apxWord { 0%{opacity:0;letter-spacing:16px} 100%{opacity:1;letter-spacing:3px} }
         @keyframes apxBar { 0%{width:0;opacity:0} 100%{width:130px;opacity:1} }
@@ -1590,10 +1591,10 @@ function SplashScreen({ onDone }) {
       `}</style>
       <div style={{ animation: "apxLogoIn .8s cubic-bezier(.2,.85,.25,1) both" }}>
         <img src={LOGO_SPLASH} alt="APEX" draggable={false}
-             style={{ display: "block", width: "min(78vw, 340px)", height: "auto", animation: "apxFloat 3s ease-in-out .8s infinite" }} />
+             style={{ display: "block", width: "min(72vw, 300px)", height: "auto", animation: "apxFloat 3s ease-in-out .8s infinite, apxPurpleGlow 2.4s ease-in-out infinite" }} />
       </div>
-      <div style={{ height: 2, borderRadius: 2, background: "linear-gradient(90deg, transparent, #7c3aed, transparent)", animation: "apxBar .8s ease .65s both" }} />
-      <div style={{ fontSize: 15, fontWeight: 600, letterSpacing: 2, textTransform: "uppercase", color: "#a78bfa", animation: "apxTag .9s ease .95s both" }}>
+      <div style={{ height: 2, marginTop: 6, borderRadius: 2, background: "linear-gradient(90deg, transparent, #a78bfa, transparent)", boxShadow: "0 0 12px #8b5cf6", animation: "apxBar .8s ease .65s both" }} />
+      <div style={{ fontSize: 15, fontWeight: 600, letterSpacing: 2, textTransform: "uppercase", color: "#c4b5fd", textShadow: "0 0 10px #8b5cf6, 0 0 22px #7c3aed", animation: "apxTag .9s ease .95s both" }}>
         Deviens ta légende
       </div>
     </div>
@@ -1917,6 +1918,16 @@ function AppMain() {
     setRanks(r.state); flash(`Défi ${TIERS[r.attempt.toTier].label} lancé pour ${muscleLabel(mk)} 💪`);
   };
   const onAbandonChallenge = (mk) => setRanks(abandonChallenge(ranks, mk, history, rankCtxArgs()).state);
+  // Page « Défi de rang » : { muscle } quand elle est ouverte (muscle null = choisi automatiquement).
+  const [challengePage, setChallengePage] = useState(null);
+  const openChallenge = (mk) => { setRankView(null); setChallengePage({ muscle: mk || null }); };
+  // Séance prête à l'emploi avec les exercices du défi (validation automatique à la fin de la séance).
+  const trainChallenge = (mk, slots, practice = false) => {
+    const v = rankData.views[mk]; if (!slots?.length) return;
+    setChallengePage(null);
+    setPendingStart({ id: `defi-${mk}`, name: `${practice ? "Prépa défi" : "Défi"} ${muscleLabel(mk)} → ${v?.nextTier?.label || ""}`.trim(),
+      exercises: slots.map((t) => ({ key: t.exKey, sets: 3, targetReps: t.reps || 0, rest: 120 })) });
+  };
   const overall = useMemo(() => { const v = Object.values(muscleScores).filter((x) => x > 0); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : 0; }, [muscleScores]);
   // Résumé public (amis / classements / défis) — publié automatiquement si un pseudo public existe.
   const myStats = useMemo(() => buildPublicStats({ history, lifts, bw, levelInfo, overall, muscleScores, exStats }), [history, lifts, bw, levelInfo.level, overall, muscleScores, exStats]);
@@ -1953,7 +1964,7 @@ function AppMain() {
   const rankCtxValue = useMemo(() => ({
     openRank: (tierIdx, muscleKey) => setRankView({ tierIdx, muscleKey: muscleKey || null }),
     unlockedIdx, rankDates: rankHist.dates,
-    rankViews: rankData.views, rankScores: rankData.scores, onStartChallenge, onAbandonChallenge,
+    rankViews: rankData.views, rankScores: rankData.scores, onStartChallenge, onAbandonChallenge, openChallenge,
   }), [unlockedIdx, rankHist, rankData, ranks, history, bw]);
   const loggedCount = Object.values(lifts).filter((l) => l?.best1RM).length;
 
@@ -2252,6 +2263,10 @@ function AppMain() {
           onNav={(i) => setRankView((v) => ({ ...v, tierIdx: Math.max(0, Math.min(TIERS.length - 1, i)) }))}
           unlockedIdx={unlockedIdx} rankDates={rankHist.dates}
           muscleScores={muscleScores} overall={overall} lifts={lifts} bw={bw} profile={profile} flash={flash} />
+      )}
+      {challengePage && (
+        <ChallengePage views={rankData.views} scores={rankData.scores} muscles={MUSCLES} initialMuscle={challengePage.muscle}
+          RankBadge={RankBadge} onBack={() => setChallengePage(null)} onStart={onStartChallenge} onAbandon={onAbandonChallenge} onTrain={trainChallenge} />
       )}
       {celebration && <Celebration data={celebration} onClose={() => { setCelebration(null); goTo("journal", "historique"); }} />}
       <footer style={S.footer}>Données sur ton appareil. Pense à exporter une sauvegarde (Profil › Réglages).</footer>
@@ -5039,7 +5054,7 @@ function RanksTab({ muscleScores, bw }) {
       </section>
       {ctx?.rankViews && (
         <RankChallenges views={ctx.rankViews} scores={ctx.rankScores} muscles={MUSCLES} RankBadge={RankBadge}
-          onStart={ctx.onStartChallenge} onAbandon={ctx.onAbandonChallenge} cardStyle={S.card} titleStyle={S.cardTitle} />
+          onStart={ctx.onStartChallenge} onAbandon={ctx.onAbandonChallenge} onOpen={ctx.openChallenge} cardStyle={S.card} titleStyle={S.cardTitle} />
       )}
     </div>
   );
