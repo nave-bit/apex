@@ -1377,7 +1377,7 @@ function RankDetailModal({ tierIdx, muscleKey, onClose, onNav, unlockedIdx, rank
           </div>
         )}
 
-        {/* comment progresser : désormais via la page « Défi de rang » (bouton ci-dessous) */}
+        {/* comment progresser : via la page « Progression du rang » (bouton ci-dessous) */}
 
         {rankCtx?.openRankPage && (
           <button style={{ ...S.btnPrimary, width: "100%", marginTop: 14, padding: 14, fontSize: 15,
@@ -5184,7 +5184,7 @@ function RanksTab({ muscleScores, bw }) {
       </section>
       <section style={S.card}>
         <div style={S.cardTitle}>Les {TIERS.length} rangs à gravir</div>
-        <div style={{ fontSize: 12.5, opacity: 0.6, marginTop: 4, lineHeight: 1.5 }}>On commence en Bronze et on monte un rang à la fois, uniquement en réussissant le défi de passage de chaque muscle. Les paliers 1 → 3 montrent ta préparation au prochain défi.</div>
+        <div style={{ fontSize: 12.5, opacity: 0.6, marginTop: 4, lineHeight: 1.5 }}>On commence en Bronze et on monte un rang à la fois : pour obtenir un rang global, il faut un certain nombre d'exercices à ce niveau (ex. 15 exercices niveau Diamant pour être Diamant). Les paliers 1 → 3 montrent ta progression vers le rang suivant.</div>
         <div style={{ fontSize: 12, opacity: 0.65, marginTop: 8 }}>
           🏅 <b>{Math.max(0, unlockedIdx + 1)}/{TIERS.length}</b> rangs débloqués · touche un emblème pour voir sa fiche.
         </div>
@@ -6335,7 +6335,7 @@ function Nutrition({ profile, setProfile }) {
     <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 16 }}>
       <section style={S.card}><div style={S.miniLabel}>Mon objectif</div>
         <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
-          {Object.entries(GOALS).map(([k, v]) => <button key={k} onClick={() => { setProfile({ ...profile, goal: k }); setPlanIdx(0); }} style={{ ...S.goalBtn, ...(profile.goal === k ? S.goalBtnActive : {}) }}>{v.label}</button>)}
+          {Object.entries(GOALS).map(([k, v]) => <button key={k} onClick={() => { setProfile({ ...profile, goal: k }); setPlanIdx(0); }} style={{ ...S.goalBtn, ...((GOALS[profile.goal] ? profile.goal : "maintien") === k ? S.goalBtnActive : {}) }}>{v.label}</button>)}
         </div></section>
       <section style={S.card}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
@@ -6347,7 +6347,7 @@ function Nutrition({ profile, setProfile }) {
           {bars.map((m) => <div key={m.label} style={{ textAlign: "center" }}><div style={{ width: 10, height: 10, borderRadius: 3, background: m.color, margin: "0 auto 4px" }} /><div style={{ fontWeight: 800, fontSize: 18 }}>{m.g}g</div><div style={{ fontSize: 11, opacity: 0.55 }}>{m.label}</div></div>)}
         </div>
       </section>
-      <section style={S.card}><div style={S.cardTitle}>Conseils {goalLabel.toLowerCase()}</div><ul style={S.tipList}>{MEAL_TIPS[profile.goal].map((t, i) => <li key={i} style={S.tipItem}>{t}</li>)}</ul></section>
+      <section style={S.card}><div style={S.cardTitle}>Conseils {goalLabel.toLowerCase()}</div><ul style={S.tipList}>{(MEAL_TIPS[profile.goal] || MEAL_TIPS.maintien).map((t, i) => <li key={i} style={S.tipItem}>{t}</li>)}</ul></section>
 
       <section style={S.card}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
