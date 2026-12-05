@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo, useRef, useContext, createContext 
 import { TIERS as RANK_TIERS } from "./ranks/config.js";
 import { sessionCounts, globalRank, globalScore, migrateRanks, recordRank, mergeRanks, rankDates } from "./ranks/engine.js";
 import RankProgressPage, { RankSummary } from "./ranks/RankProgressPage.jsx";
+import { ChatThreads, ChatSheet, cleanThread, cleanMessage, CHAT_MAX } from "./social/Chat.jsx";
 
 /* ----------------------------- SÉCURITÉ -------------------------------- */
 // Les points d'entrée de test (window.__APEX_*) ne sont actifs qu'en dev ou si le
@@ -1743,6 +1744,7 @@ function AppMain() {
   const [profile, setProfile] = useState(() => store.get(K.profile, null));
   const [onboarded, setOnboarded] = useState(() => store.get(K.onboarded, false));
   const [tab, setTab] = useState("accueil");
+  const tabRef = useRef("accueil"); tabRef.current = tab; // onglet courant, lu par les minuteries
   const [profilSub, setProfilSub] = useState("rangs");
   const [seancesSub, setSeancesSub] = useState("base");
   const [exosSub, setExosSub] = useState("catalogue");
@@ -2056,14 +2058,16 @@ function AppMain() {
   useEffect(() => {
     if (!account?.id || !consentOk) { setSocialCount(0); return; }
     const refresh = async () => {
-      try { const a = await socialApi(); if (!a) return; const [rows, chs] = await Promise.all([a.overview(), a.challenges()]);
-        setSocialCount(rows.filter((r) => r.status === "pending" && r.incoming).length + chs.filter((c) => c.people.some((p) => p.user_id === a.uid && p.status === "invited")).length);
+      try { const a = await socialApi(); if (!a) return; const [rows, chs, th] = await Promise.all([a.overview(), a.challenges(), a.threads ? a.threads().catch(() => []) : []]);
+        const unread = (Array.isArray(th) ? th : []).reduce((n, t) => n + Math.max(0, Number(t?.unread) || 0), 0);
+        setSocialCount(rows.filter((r) => r.status === "pending" && r.incoming).length + chs.filter((c) => c.people.some((p) => p.user_id === a.uid && p.status === "invited")).length + unread);
       } catch {}
     };
     refresh();
     const onVis = () => document.visibilityState === "visible" && refresh();
     document.addEventListener("visibilitychange", onVis);
-    return () => document.removeEventListener("visibilitychange", onVis);
+    const t = setInterval(() => document.visibilityState === "visible" && tabRef.current !== "amis" && refresh(), 60000);
+    return () => { document.removeEventListener("visibilitychange", onVis); clearInterval(t); };
   }, [account?.id, consentOk]);
   // --- Rangs : dates d'obtention, déverrouillage, fiche détaillée ---
   const rankHist = useMemo(() => rankDates(ranks), [ranks]);
@@ -4133,6 +4137,9 @@ const METRICS = {
   e1rm: { label: "Meilleur 1RM sur un exo", icon: "🏆", fmt: (v, ch) => v ? fmt1RM(EX_BY_KEY[ch.ex_key], v) : "—" },
 };
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/* Le chat n'est pas encore installé sur le serveur (supabase/chat.sql pas lancé) ? */
+const chatMissing = (e) => /PGRST202|PGRST205|42P01|chat_threads|relation .*messages/i.test(`${e?.code || ""} ${e?.message || ""}`);
 /* ---- Accès aux données (Supabase). En test : window.__APEX_SOCIAL__ fournit une version factice. ---- */
 async function socialApi() {
   const fakeSocial = testHook("__APEX_SOCIAL__"); if (fakeSocial) return fakeSocial;
@@ -4162,6 +4169,31 @@ async function socialApi() {
     join: async (cid) => chk(await sb.from("challenge_members").update({ status: "joined" }).eq("challenge_id", cid).eq("user_id", uid)),
     leave: async (cid) => chk(await sb.from("challenge_members").delete().eq("challenge_id", cid).eq("user_id", uid)),
     deleteChallenge: async (cid) => chk(await sb.from("challenges").delete().eq("id", cid)),
+    // ---- Chat entre amis (tables et règles : supabase/chat.sql) ----
+    threads: async () => chk(await sb.rpc("chat_threads")) || [],
+    messages: async (other, before) => {
+      if (!UUID_RE.test(other)) return [];
+      let q = sb.from("messages").select("id,sender,receiver,body,created_at,read_at")
+        .or(`and(sender.eq.${uid},receiver.eq.${other}),and(sender.eq.${other},receiver.eq.${uid})`)
+        .order("created_at", { ascending: false }).limit(50);
+      if (before) q = q.lt("created_at", before);
+      return (chk(await q) || []).reverse();
+    },
+    send: async (other, body) => {
+      if (!UUID_RE.test(other)) throw new Error("Destinataire invalide");
+      return chk(await sb.from("messages").insert({ sender: uid, receiver: other, body: String(body).slice(0, CHAT_MAX) }).select("id,sender,receiver,body,created_at,read_at").single());
+    },
+    markRead: async (other) => UUID_RE.test(other) && chk(await sb.from("messages").update({ read_at: new Date().toISOString() }).eq("receiver", uid).eq("sender", other).is("read_at", null)),
+    removeMessage: async (id) => chk(await sb.from("messages").delete().eq("id", id).eq("sender", uid)),
+    // Temps réel : appelle onMsg(message) à chaque message reçu. Renvoie la fonction d'arrêt.
+    subscribe: (onMsg) => {
+      try {
+        const ch = sb.channel(`apex-chat-${uid}`)
+          .on("postgres_changes", { event: "INSERT", schema: "public", table: "messages", filter: `receiver=eq.${uid}` }, (p) => onMsg(p.new))
+          .subscribe();
+        return () => { try { sb.removeChannel(ch); } catch {} };
+      } catch { return () => {}; }
+    },
   };
 }
 const cleanPseudo = (s) => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/\s+/g, "_").replace(/[^A-Za-z0-9_.-]/g, "").slice(0, 20);
@@ -4173,6 +4205,32 @@ function FriendsHub({ account, profile, setProfile, myStats, flash, goTo, sub, s
   const [compare, setCompare] = useState(null);   // ligne d'ami à comparer
   const [chOpen, setChOpen] = useState(null);     // défi ouvert
   const [creating, setCreating] = useState(false);
+  // Chat
+  const [threads, setThreads] = useState([]);
+  const [chatOff, setChatOff] = useState(false);   // supabase/chat.sql pas encore lancé
+  const [chatWith, setChatWith] = useState(null);  // ami dont la conversation est ouverte
+  const [lastMsg, setLastMsg] = useState(null);    // dernier message reçu en temps réel
+  const [baseCount, setBaseCount] = useState(0);   // demandes + invitations (hors messages)
+  const chatWithRef = useRef(null); chatWithRef.current = chatWith;
+  const loadThreads = async (a = api) => {
+    if (!a?.threads) return;
+    try { const t = await a.threads(); setThreads((Array.isArray(t) ? t : []).map(cleanThread)); setChatOff(false); }
+    catch (e) { if (chatMissing(e)) setChatOff(true); }
+  };
+  const unreadTotal = threads.reduce((n, t) => n + t.unread, 0);
+  useEffect(() => { onCounts && onCounts(baseCount + unreadTotal); }, [baseCount, unreadTotal]);
+  useEffect(() => {
+    if (!api?.subscribe) return;
+    const stop = api.subscribe((raw) => {
+      const m = cleanMessage(raw); if (!m) return;
+      setLastMsg(m); loadThreads();
+      if (chatWithRef.current?.user_id !== m.sender) {
+        const who = state.rows.find((r) => r.other_id === m.sender)?.pseudo;
+        flash(`💬 ${who ? "@" + who + " : " : ""}${m.body.slice(0, 60)}`);
+      }
+    });
+    return stop;
+  }, [api, state.rows.length]);
   const load = async (a = api) => {
     if (!a) return;
     try {
@@ -4183,7 +4241,8 @@ function FriendsHub({ account, profile, setProfile, myStats, flash, goTo, sub, s
         people: (Array.isArray(c?.people) ? c.people : []).map((p) => ({ ...p, pseudo: String(p?.pseudo ?? "").slice(0, 30), stats: cleanPublicStats(p?.stats) })) }));
       setState({ loading: false, me, rows, challenges, error: null });
       if (me && (profile.publicPseudo !== me.pseudo || (profile.shareStats === true) !== (me.share === true))) setProfile((p) => ({ ...p, publicPseudo: me.pseudo, shareStats: me.share }));
-      onCounts && onCounts(rows.filter((r) => r.status === "pending" && r.incoming).length + challenges.filter((c) => c.people.some((p) => p.user_id === a.uid && p.status === "invited")).length);
+      setBaseCount(rows.filter((r) => r.status === "pending" && r.incoming).length + challenges.filter((c) => c.people.some((p) => p.user_id === a.uid && p.status === "invited")).length);
+      loadThreads(a);
     } catch (e) { setState((s) => ({ ...s, loading: false, error: socialErr(e) })); }
   };
   useEffect(() => { if (!account) return; socialApi().then((a) => { setApi(a); if (a) load(a); else setState((s) => ({ ...s, loading: false })); }); }, [account?.id]);
@@ -4208,11 +4267,14 @@ function FriendsHub({ account, profile, setProfile, myStats, flash, goTo, sub, s
 
   return (
     <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 12 }}>
-      <Seg items={[["amis", `Amis${incoming.length ? ` (${incoming.length})` : ""}`], ["classement", "Classement"], ["defis", "Défis"]]} value={sub} onChange={setSub} />
-      {sub === "amis" && <FriendsList api={api} me={state.me} profile={profile} setProfile={setProfile} friends={friends} incoming={incoming} outgoing={outgoing} rows={state.rows} act={act} onCompare={setCompare} flash={flash} reload={load} myStats={myStats} />}
+      <Seg items={[["amis", `Amis${incoming.length ? ` (${incoming.length})` : ""}`], ["messages", `💬 Messages${unreadTotal ? ` (${unreadTotal})` : ""}`], ["classement", "Classement"], ["defis", "Défis"]]} value={sub} onChange={setSub} />
+      {sub === "messages" && <ChatThreads threads={threads} friends={friends} onOpen={setChatWith} unavailable={chatOff} cardStyle={S.card} titleStyle={S.cardTitle} />}
+      {chatWith && <ChatSheet api={api} friend={chatWith} isFriend={friends.some((f) => f.user_id === chatWith.user_id)} incoming={lastMsg} flash={flash}
+        onChanged={() => loadThreads()} onClose={() => { setChatWith(null); loadThreads(); }} />}
+      {sub === "amis" && <FriendsList onMessage={chatOff ? null : setChatWith} unreadBy={Object.fromEntries(threads.map((t) => [t.other_id, t.unread]))} api={api} me={state.me} profile={profile} setProfile={setProfile} friends={friends} incoming={incoming} outgoing={outgoing} rows={state.rows} act={act} onCompare={setCompare} flash={flash} reload={load} myStats={myStats} />}
       {sub === "classement" && <Leaderboard me={me} friends={friends} onCompare={setCompare} goAmis={() => setSub("amis")} />}
       {sub === "defis" && <Challenges api={api} challenges={state.challenges} friends={friends} me={me} act={act} onOpen={setChOpen} onCreate={() => setCreating(true)} />}
-      {compare && <CompareSheet me={me} friend={compare} onClose={() => setCompare(null)} onRemove={() => { if (confirm(`Retirer ${compare.pseudo} de tes amis ?`)) { act(() => api.remove(compare.friendship_id), "Ami retiré"); setCompare(null); } }} />}
+      {compare && <CompareSheet me={me} friend={compare} onMessage={chatOff ? null : (f) => { setCompare(null); setChatWith(f); }} onClose={() => setCompare(null)} onRemove={() => { if (confirm(`Retirer ${compare.pseudo} de tes amis ?`)) { act(() => api.remove(compare.friendship_id), "Ami retiré"); setCompare(null); } }} />}
       {chOpen && <ChallengeSheet ch={state.challenges.find((c) => c.id === chOpen)} me={me} api={api} act={act} onClose={() => setChOpen(null)} />}
       {creating && <ChallengeCreate friends={friends} onClose={() => setCreating(false)} onCreate={(c, inv) => act(async () => { await api.createChallenge(c, inv); setCreating(false); }, "Défi lancé 🔥")} />}
     </div>
@@ -4252,7 +4314,7 @@ function ShareToggle({ share, setShare }) {
   );
 }
 
-function FriendsList({ api, me, profile, setProfile, friends, incoming, outgoing, rows, act, onCompare, flash, reload, myStats }) {
+function FriendsList({ api, me, profile, setProfile, friends, incoming, outgoing, rows, act, onCompare, flash, reload, myStats, onMessage, unreadBy = {} }) {
   const [q, setQ] = useState(""); const [res, setRes] = useState([]); const [searching, setSearching] = useState(false);
   const [editMe, setEditMe] = useState(false);
   useEffect(() => {
@@ -4308,14 +4370,21 @@ function FriendsList({ api, me, profile, setProfile, friends, incoming, outgoing
         {friends.length === 0 ? <div style={{ fontSize: 13, opacity: 0.6, marginTop: 6 }}>Cherche le pseudo d'un ami ci-dessus pour l'ajouter.</div> : (
           <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 6, marginTop: 8 }}>
             {friends.map((f) => (
-              <button key={f.friendship_id} style={S.bestRow} onClick={() => onCompare(f)}>
-                <RankBadge score={f.stats?.overall || 0} size={34} locked={!f.stats} clickable={false} />
-                <div style={{ flex: 1, minWidth: 0, textAlign: "left" }}>
-                  <div style={{ fontWeight: 700, fontSize: 14 }}>@{f.pseudo}</div>
-                  <div style={{ fontSize: 11.5, opacity: 0.6 }}>{f.stats ? `${rankProgress(f.stats.overall).label} · niv. ${f.stats.level}` : "Stats privées"}</div>
-                </div>
-                <span style={{ fontSize: 12, fontWeight: 700, color: "var(--accent,#e0245e)" }}>Comparer ›</span>
-              </button>))}
+              <div key={f.friendship_id} style={{ display: "flex", gap: 6, alignItems: "stretch" }}>
+                <button style={{ ...S.bestRow, flex: 1, minWidth: 0 }} onClick={() => onCompare(f)}>
+                  <RankBadge score={f.stats?.overall || 0} size={34} locked={!f.stats} clickable={false} />
+                  <div style={{ flex: 1, minWidth: 0, textAlign: "left" }}>
+                    <div style={{ fontWeight: 700, fontSize: 14 }}>@{f.pseudo}</div>
+                    <div style={{ fontSize: 11.5, opacity: 0.6 }}>{f.stats ? `${rankProgress(f.stats.overall).label} · niv. ${f.stats.level}` : "Stats privées"}</div>
+                  </div>
+                  <span style={{ fontSize: 12, fontWeight: 700, color: "var(--accent,#e0245e)" }}>Comparer ›</span>
+                </button>
+                {onMessage && (
+                  <button style={{ ...S.bestRow, width: 52, justifyContent: "center", position: "relative", fontSize: 18, padding: 0 }} onClick={() => onMessage(f)} aria-label={`Écrire à @${f.pseudo}`}>
+                    💬{unreadBy[f.user_id] > 0 && <span style={{ position: "absolute", top: 4, right: 4, minWidth: 16, height: 16, borderRadius: 8, background: "var(--accent,#e0245e)", color: "#fff", fontSize: 10, fontWeight: 800, display: "flex", alignItems: "center", justifyContent: "center", padding: "0 4px" }}>{unreadBy[f.user_id]}</span>}
+                  </button>
+                )}
+              </div>))}
           </div>
         )}
         {outgoing.length > 0 && <div style={{ marginTop: 10, fontSize: 12.5, opacity: 0.7 }}>En attente : {outgoing.map((r, i) => <span key={r.friendship_id}>{i ? ", " : ""}@{r.pseudo} <button style={{ ...S.inlineLink, paddingLeft: 2 }} onClick={() => act(() => api.remove(r.friendship_id))}>annuler</button></span>)}</div>}
@@ -4336,7 +4405,7 @@ function MeEditor({ api, me, myStats, setProfile, flash, onDone }) {
 }
 
 /* Comparaison côte à côte */
-function CompareSheet({ me, friend, onClose, onRemove }) {
+function CompareSheet({ me, friend, onClose, onRemove, onMessage }) {
   const [more, setMore] = useState(false);
   const a = me.stats, b = friend.stats;
   const common = b ? Object.keys(a.ex || {}).filter((k) => b.ex?.[k] && EX_BY_KEY[k]).map((k) => ({ k, a: a.ex[k], b: b.ex[k] })).sort((x, y) => Math.max(y.a.s, y.b.s) - Math.max(x.a.s, x.b.s)) : [];
@@ -4390,6 +4459,7 @@ function CompareSheet({ me, friend, onClose, onRemove }) {
             </div>
           )}
         </>}
+        {onMessage && <button style={{ ...S.btnPrimary, width: "100%", marginTop: 16, padding: 13 }} onClick={() => onMessage(friend)}>💬 Envoyer un message</button>}
         <button style={{ ...S.linkBtn, width: "100%", marginTop: 16, color: "#ef4444" }} onClick={onRemove}>Retirer @{friend.pseudo} de mes amis</button>
       </div>
     </div>
