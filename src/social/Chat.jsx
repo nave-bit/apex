@@ -25,10 +25,46 @@ const fmtAgo = (iso) => {
   return new Date(iso).toLocaleDateString("fr-FR", { day: "numeric", month: "short" });
 };
 /* Données venant d'autres comptes : on ne garde que des types attendus. */
+const IMG_RE = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/;
+export const safeImage = (v) => (typeof v === "string" && v.length <= 560000 && IMG_RE.test(v) ? v : null);
 export const cleanMessage = (m) => (m && m.id != null ? {
   id: m.id, sender: String(m.sender || ""), receiver: String(m.receiver || ""),
   body: String(m.body ?? "").slice(0, CHAT_MAX), created_at: String(m.created_at || new Date().toISOString()), read_at: m.read_at || null,
+  has_image: m.has_image === true || m.image != null,
 } : null);
+
+/* Photo → JPEG compressé (1280 px max, < ~400 Ko). Les métadonnées (GPS…) disparaissent au passage. */
+export async function compressImage(file) {
+  if (!file || !/^image\//.test(file.type || "image/")) throw new Error("Ce fichier n'est pas une image.");
+  if (file.size > 25 * 1024 * 1024) throw new Error("Image trop lourde (25 Mo max).");
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((ok, ko) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => ko(new Error("Image illisible (format non pris en charge).")); i.src = url; });
+    for (const [max, q] of [[1280, 0.78], [1280, 0.62], [1024, 0.6], [800, 0.55], [640, 0.5]]) {
+      const r = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+      const c = document.createElement("canvas"); c.width = Math.max(1, Math.round(img.naturalWidth * r)); c.height = Math.max(1, Math.round(img.naturalHeight * r));
+      const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
+      const out = c.toDataURL("image/jpeg", q);
+      if (out.length <= 540000) return out;
+    }
+    throw new Error("Image trop lourde, même compressée.");
+  } finally { URL.revokeObjectURL(url); }
+}
+
+/* Photos déjà téléchargées (gardées en mémoire le temps de la session). */
+const imgCache = new Map();
+function ChatImage({ api, id, onOpen }) {
+  const [src, setSrc] = useState(imgCache.get(id) || null);
+  const [fail, setFail] = useState(false);
+  useEffect(() => {
+    if (src || !api?.image) return; let alive = true;
+    api.image(id).then((v) => { const ok = safeImage(v); if (!alive) return; if (ok) { imgCache.set(id, ok); setSrc(ok); } else setFail(true); }).catch(() => alive && setFail(true));
+    return () => { alive = false; };
+  }, [id]);
+  if (fail) return <div style={{ padding: "18px 14px", fontSize: 13, opacity: 0.7 }}>📷 Photo indisponible</div>;
+  if (!src) return <div style={{ width: 200, height: 150, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 13, opacity: 0.6 }}>📷 Chargement…</div>;
+  return <img src={src} alt="Photo" onClick={() => onOpen(src)} style={{ display: "block", maxWidth: "100%", maxHeight: 300, borderRadius: 14, cursor: "zoom-in" }} />;
+}
 export const cleanThread = (t) => ({
   other_id: String(t?.other_id || ""), pseudo: String(t?.pseudo ?? "").slice(0, 30), last_body: String(t?.last_body ?? "").slice(0, 140),
   last_at: t?.last_at || null, last_from_me: t?.last_from_me === true, unread: Math.max(0, Number(t?.unread) || 0),
@@ -127,6 +163,10 @@ export function ChatSheet({ api, friend, isFriend, onClose, onChanged, flash, in
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const [err, setErr] = useState("");
+  const [photo, setPhoto] = useState(null);   // photo prête à partir (aperçu)
+  const [busyImg, setBusyImg] = useState(false);
+  const [viewer, setViewer] = useState(null); // photo affichée en grand
+  const fileRef = useRef(null);
   const listRef = useRef(null);
   const stick = useRef(true); // rester collé en bas quand un message arrive
   const other = friend.user_id;
@@ -169,11 +209,18 @@ export function ChatSheet({ api, friend, isFriend, onClose, onChanged, flash, in
     try { const list = await api.messages(other, first.created_at); merge(list); setHasMore(list.length >= 50);
       requestAnimationFrame(() => { if (el) el.scrollTop = el.scrollHeight - h; }); } catch {}
   };
+  const pick = async (e) => {
+    const f = e.target.files?.[0]; e.target.value = ""; if (!f) return;
+    setBusyImg(true); setErr("");
+    try { setPhoto(await compressImage(f)); } catch (x) { setErr(x?.message || "Image illisible"); }
+    setBusyImg(false);
+  };
   const send = async () => {
-    const body = text.trim(); if (!body || sending) return;
+    const body = text.trim(); if ((!body && !photo) || sending) return;
     if (body.length > CHAT_MAX) return setErr(`${CHAT_MAX} caractères maximum.`);
     setSending(true); setErr("");
-    try { const m = await api.send(other, body); setText(""); stick.current = true; merge([m]); onChanged && onChanged(); }
+    try { const m = await api.send(other, body, photo || undefined); if (photo && m?.id != null) imgCache.set(m.id, photo);
+      setText(""); setPhoto(null); stick.current = true; merge([m]); onChanged && onChanged(); }
     catch (e) { setErr(e?.message || "Message non envoyé"); }
     setSending(false);
   };
@@ -184,7 +231,7 @@ export function ChatSheet({ api, friend, isFriend, onClose, onChanged, flash, in
   };
 
   let lastDay = "";
-  const canSend = isFriend && text.trim().length > 0 && !sending;
+  const canSend = isFriend && (text.trim().length > 0 || !!photo) && !sending && !busyImg;
   return (
     <div style={st.page} role="dialog" aria-label={`Conversation avec @${friend.pseudo}`}>
       <div style={st.head}>
@@ -212,10 +259,11 @@ export function ChatSheet({ api, friend, isFriend, onClose, onChanged, flash, in
             <React.Fragment key={m.id}>
               {showDay && <div style={st.day}>{day}</div>}
               <div style={{ display: "flex", flexDirection: "column", alignItems: mine ? "flex-end" : "flex-start" }}>
-                <div style={{ ...st.bubble, ...(mine ? { background: ACCENT, color: "#fff", borderBottomRightRadius: 6 } : { background: "var(--card,#fff)", borderBottomLeftRadius: 6, boxShadow: "0 1px 2px rgba(0,0,0,.06)" }) }}
+                <div style={{ ...st.bubble, ...(m.has_image ? { padding: m.body ? "4px 4px 8px" : 4 } : null), ...(mine ? { background: ACCENT, color: "#fff", borderBottomRightRadius: 6 } : { background: "var(--card,#fff)", borderBottomLeftRadius: 6, boxShadow: "0 1px 2px rgba(0,0,0,.06)" }) }}
                   onContextMenu={mine ? (e) => { e.preventDefault(); remove(m); } : undefined}
                   onDoubleClick={mine ? () => remove(m) : undefined} title={mine ? "Double-clic ou appui long : supprimer" : undefined}>
-                  {m.body}
+                  {m.has_image && <ChatImage api={api} id={m.id} onOpen={setViewer} />}
+                  {m.body && <div style={m.has_image ? { padding: "6px 8px 0" } : undefined}>{m.body}</div>}
                 </div>
                 <div style={{ fontSize: 10.5, opacity: 0.5, margin: "2px 6px 4px" }}>{fmtTime(m.created_at)}{mine && m.read_at ? " · Lu" : ""}</div>
               </div>
@@ -225,7 +273,17 @@ export function ChatSheet({ api, friend, isFriend, onClose, onChanged, flash, in
       </div>
 
       {err && <div style={{ padding: "6px 14px", fontSize: 12.5, color: "#dc2626", fontWeight: 600, background: "var(--card,#fff)" }}>⚠️ {err}</div>}
+      {photo && (
+        <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "8px 12px", background: "var(--card,#fff)", borderTop: "1px solid color-mix(in srgb, var(--muted-2,#8a92a0) 20%, transparent)" }}>
+          <img src={photo} alt="Aperçu" style={{ height: 64, maxWidth: 120, objectFit: "cover", borderRadius: 10 }} />
+          <span style={{ flex: 1, fontSize: 13, opacity: 0.7 }}>Photo prête · ajoute un texte si tu veux</span>
+          <button onClick={() => setPhoto(null)} aria-label="Retirer la photo" style={{ border: "none", background: "transparent", color: "inherit", fontSize: 20, cursor: "pointer", opacity: 0.6 }}>✕</button>
+        </div>
+      )}
       <div style={st.foot}>
+        <input ref={fileRef} type="file" accept="image/*" hidden onChange={pick} />
+        <button onClick={() => fileRef.current?.click()} disabled={!isFriend || busyImg} aria-label="Envoyer une photo"
+          style={{ ...st.send, background: "transparent", color: "inherit", fontSize: 22, opacity: isFriend ? 0.8 : 0.3 }}>{busyImg ? "⏳" : "📷"}</button>
         <textarea style={st.input} rows={1} value={text} maxLength={CHAT_MAX} disabled={!isFriend}
           placeholder={isFriend ? "Écris un message…" : "Tu ne peux plus écrire à ce compte"} aria-label="Message"
           onChange={(e) => setText(e.target.value)}
@@ -233,6 +291,13 @@ export function ChatSheet({ api, friend, isFriend, onClose, onChanged, flash, in
         <button style={{ ...st.send, background: canSend ? ACCENT : "color-mix(in srgb, var(--muted-2,#8a92a0) 40%, transparent)" }}
           disabled={!canSend} onClick={send} aria-label="Envoyer">➤</button>
       </div>
+      {viewer && (
+        <div onClick={() => setViewer(null)} role="dialog" aria-label="Photo"
+          style={{ position: "fixed", inset: 0, zIndex: 470, background: "rgba(0,0,0,.92)", display: "flex", alignItems: "center", justifyContent: "center", cursor: "zoom-out" }}>
+          <img src={viewer} alt="Photo" style={{ maxWidth: "100%", maxHeight: "100%", objectFit: "contain" }} />
+          <button aria-label="Fermer" style={{ position: "absolute", top: "calc(12px + env(safe-area-inset-top))", right: 14, border: "none", background: "rgba(255,255,255,.15)", color: "#fff", width: 40, height: 40, borderRadius: "50%", fontSize: 20, cursor: "pointer" }}>✕</button>
+        </div>
+      )}
       {text.length > CHAT_MAX - 100 && <div style={{ textAlign: "right", fontSize: 11, opacity: 0.6, padding: "0 14px 6px", background: "var(--card,#fff)" }}>{text.length}/{CHAT_MAX}</div>}
     </div>
   );

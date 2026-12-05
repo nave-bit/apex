@@ -4137,6 +4137,8 @@ const METRICS = {
   e1rm: { label: "Meilleur 1RM sur un exo", icon: "🏆", fmt: (v, ch) => v ? fmt1RM(EX_BY_KEY[ch.ex_key], v) : "—" },
 };
 
+const MSG_COLS_IMG = "id,sender,receiver,body,created_at,read_at,has_image";
+let MSG_COLS = MSG_COLS_IMG; // repli sans photos si chat-images.sql n'a pas encore été lancé
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /* Le chat n'est pas encore installé sur le serveur (supabase/chat.sql pas lancé) ? */
 const chatMissing = (e) => /PGRST202|PGRST205|42P01|chat_threads|relation .*messages/i.test(`${e?.code || ""} ${e?.message || ""}`);
@@ -4146,7 +4148,7 @@ async function socialApi() {
   const sb = await getSupabase(); if (!sb) return null;
   const { data: { session } = {} } = await sb.auth.getSession(); const uid = session?.user?.id; if (!uid) return null;
   const chk = ({ data, error }) => { if (error) throw error; return data; };
-  return {
+  const api = {
     uid,
     myProfile: async () => chk(await sb.from("profiles").select("pseudo, share").eq("id", uid).maybeSingle()),
     // Stats envoyées seulement si l'utilisateur a choisi de les partager.
@@ -4173,16 +4175,22 @@ async function socialApi() {
     threads: async () => chk(await sb.rpc("chat_threads")) || [],
     messages: async (other, before) => {
       if (!UUID_RE.test(other)) return [];
-      let q = sb.from("messages").select("id,sender,receiver,body,created_at,read_at")
+      let q = sb.from("messages").select(MSG_COLS)
         .or(`and(sender.eq.${uid},receiver.eq.${other}),and(sender.eq.${other},receiver.eq.${uid})`)
         .order("created_at", { ascending: false }).limit(50);
       if (before) q = q.lt("created_at", before);
-      return (chk(await q) || []).reverse();
+      const r = await q;
+      if (r.error && MSG_COLS === MSG_COLS_IMG && /has_image|42703/.test(`${r.error.code} ${r.error.message}`)) { MSG_COLS = "id,sender,receiver,body,created_at,read_at"; return api.messages(other, before); }
+      return (chk(r) || []).reverse();
     },
-    send: async (other, body) => {
+    send: async (other, body, image) => {
       if (!UUID_RE.test(other)) throw new Error("Destinataire invalide");
-      return chk(await sb.from("messages").insert({ sender: uid, receiver: other, body: String(body).slice(0, CHAT_MAX) }).select("id,sender,receiver,body,created_at,read_at").single());
+      const row = { sender: uid, receiver: other, body: String(body || "").slice(0, CHAT_MAX) };
+      if (image) row.image = image;
+      try { return chk(await sb.from("messages").insert(row).select(MSG_COLS).single()); }
+      catch (e) { if (image && /image|has_image|PGRST204|42703/i.test(`${e?.code} ${e?.message}`)) throw new Error("Les photos ne sont pas encore activées : lance supabase/chat-images.sql dans Supabase."); throw e; }
     },
+    image: async (id) => chk(await sb.from("messages").select("image").eq("id", id).single())?.image || null,
     markRead: async (other) => UUID_RE.test(other) && chk(await sb.from("messages").update({ read_at: new Date().toISOString() }).eq("receiver", uid).eq("sender", other).is("read_at", null)),
     removeMessage: async (id) => chk(await sb.from("messages").delete().eq("id", id).eq("sender", uid)),
     // Temps réel : appelle onMsg(message) à chaque message reçu. Renvoie la fonction d'arrêt.
@@ -4195,6 +4203,7 @@ async function socialApi() {
       } catch { return () => {}; }
     },
   };
+  return api;
 }
 const cleanPseudo = (s) => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/\s+/g, "_").replace(/[^A-Za-z0-9_.-]/g, "").slice(0, 20);
 const socialErr = (e) => { const m = String(e?.message || e || ""); if (e?.code === "23505" || /duplicate|unique/i.test(m)) return "Ce pseudo est déjà pris, choisis-en un autre."; if (/pseudo_format/.test(m)) return "Pseudo : 3 à 20 caractères, lettres, chiffres, _ . -"; if (/fetch|network/i.test(m)) return "Pas de connexion internet."; if (/relation .* does not exist|function .* does not exist|schema cache/i.test(m)) return "Les amis ne sont pas encore activés : colle le fichier supabase_amis.sql dans Supabase (SQL Editor)."; return m || "Erreur."; };
@@ -4226,7 +4235,7 @@ function FriendsHub({ account, profile, setProfile, myStats, flash, goTo, sub, s
       setLastMsg(m); loadThreads();
       if (chatWithRef.current?.user_id !== m.sender) {
         const who = state.rows.find((r) => r.other_id === m.sender)?.pseudo;
-        flash(`💬 ${who ? "@" + who + " : " : ""}${m.body.slice(0, 60)}`);
+        flash(`💬 ${who ? "@" + who + " : " : ""}${m.body ? m.body.slice(0, 60) : m.has_image ? "📷 Photo" : ""}`);
       }
     });
     return stop;
