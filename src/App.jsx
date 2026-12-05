@@ -71,7 +71,7 @@ async function getSupabase() {
 
 /* ----------------------- SYNCHRO CLOUD (apex_data) -------------------- */
 // Clés localStorage synchronisées (doit rester aligné avec K + apex_measures).
-const SYNC_KEYS = ["apex_profile","apex_lifts","apex_routines","apex_history","apex_prs","apex_xp","apex_cardio","apex_onboarded","apex_measures","apex_exphotos","apex_exvids","apex_gyms","apex_lifetime","apex_goals","apex_ranks"];
+const SYNC_KEYS = ["apex_profile","apex_lifts","apex_routines","apex_history","apex_prs","apex_xp","apex_cardio","apex_onboarded","apex_measures","apex_exphotos","apex_exvids","apex_gyms","apex_lifetime","apex_goals","apex_ranks","apex_exvariants"];
 
 const LOCAL_TS_KEY = "apex_updated_at"; // horodatage (ms) de la dernière modif locale
 
@@ -179,7 +179,7 @@ function mergeBundles(localB, cloudB, cloudNewer) {
     const lv = localB[k], cv = cloudB[k];
     if (k === "apex_routines" || k === "apex_history" || k === "apex_cardio" || k === "apex_measures" || k === "apex_gyms" || k === "apex_goals") {
       out[k] = unionBy(lv, cv, cloudNewer);
-    } else if (k === "apex_lifts" || k === "apex_prs" || k === "apex_xp" || k === "apex_exphotos" || k === "apex_exvids") {
+    } else if (k === "apex_lifts" || k === "apex_prs" || k === "apex_xp" || k === "apex_exphotos" || k === "apex_exvids" || k === "apex_exvariants") {
       out[k] = mergeObj(lv, cv);
     } else if (k === "apex_ranks") { // rangs : le plus haut l'emporte, journaux de défis réunis
       out[k] = mergeRanks(lv, cv);
@@ -275,6 +275,48 @@ const EX_KEY_RE = /^[A-Za-z0-9_À-ſ-]{1,64}$/;
 const MUSCLE_KEYS = new Set(MUSCLES.map((m) => m.key));
 const strOr = (v, d = null, max = 300) => (typeof v === "string" && v.trim() ? v.slice(0, max) : d);
 const strList = (v, max = 60) => (Array.isArray(v) ? v.filter((x) => typeof x === "string" && x).slice(0, max).map((x) => x.slice(0, 300)) : []);
+const LOAD_TYPES = {
+  libre:   { label: "Poids libre", short: "Libre", color: "#2563eb" },
+  machine: { label: "Machine", short: "Machine", color: "#ea580c" },
+  poulie:  { label: "Poulie", short: "Poulie", color: "#7c3aed" },
+  pdc:     { label: "Poids du corps", short: "PDC", color: "#16a34a" },
+};
+/* Variante choisie par l'utilisateur pour chaque exercice ({ exKey: "machine" }).
+   Rempli par AppMain à chaque rendu depuis apex_exvariants. */
+const VARIANT_CHOICE = {};
+const syncVariantChoice = (m) => { Object.keys(VARIANT_CHOICE).forEach((k) => delete VARIANT_CHOICE[k]); Object.assign(VARIANT_CHOICE, m || {}); };
+const exVariantOf = (ex) => { const c = VARIANT_CHOICE[ex?.key]; return ex?.variants && ex.variants[c] ? c : ex?.loadType; };
+const exAllowedTypes = (ex) => (ex?.variants ? Object.keys(ex.variants) : ex?.loadType ? [ex.loadType] : []);
+/* Niveau Challenger (× poids de corps) de la variante choisie. */
+const exEliteRatio = (ex) => { const c = VARIANT_CHOICE[ex?.key]; return (ex?.variants && ex.variants[c]) || ex.eliteRatio; };
+const LoadTag = ({ ex }) => {
+  const t = LOAD_TYPES[exVariantOf(ex)]; if (!t) return null;
+  return <span style={{ display: "inline-block", fontSize: 10, fontWeight: 800, padding: "1px 6px", borderRadius: 6, marginRight: 5, verticalAlign: 1,
+    color: t.color, background: `color-mix(in srgb, ${t.color} 13%, transparent)` }}>{t.short}</span>;
+};
+/* Sélecteur « Poids libre / Machine / Poulie / Poids du corps » : seules les variantes possibles
+   pour cet exercice sont proposées (la presse à cuisses n'en a qu'une : rien à choisir). */
+function VariantPicker({ ex, compact = false }) {
+  const ctx = useContext(ExoCtx);
+  if (!ex?.variants || !ctx?.setExVariant) return null;
+  const cur = exVariantOf(ex);
+  return (
+    <div style={{ display: "flex", flexWrap: "wrap", gap: 5, marginTop: compact ? 5 : 8 }} onClick={(e) => e.stopPropagation()}>
+      {!compact && <span style={{ fontSize: 11.5, opacity: 0.6, alignSelf: "center", marginRight: 2 }}>Fait sur :</span>}
+      {exAllowedTypes(ex).map((t) => {
+        const on = t === cur, lt = LOAD_TYPES[t];
+        return (
+          <button key={t} type="button" onClick={() => ctx.setExVariant(ex.key, t)}
+            style={{ fontSize: compact ? 11 : 12, fontWeight: 800, padding: compact ? "3px 8px" : "5px 10px", borderRadius: 20, cursor: "pointer",
+                     border: `1.5px solid ${on ? lt.color : "color-mix(in srgb, var(--muted-2,#8a92a0) 35%, transparent)"}`,
+                     background: on ? `color-mix(in srgb, ${lt.color} 15%, transparent)` : "transparent", color: on ? lt.color : "var(--muted-2,#8a92a0)" }}>
+            {lt.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
 /* Ligne de la base -> objet exercice utilisé par l'appli (valeurs vérifiées). */
 function rowToExercise(r) {
   if (!isPlainObj(r) || !EX_KEY_RE.test(r.key || "") || BAD_KEYS.has(r.key) || !MUSCLE_KEYS.has(r.muscle)) return null;
@@ -296,6 +338,13 @@ function rowToExercise(r) {
   };
   if (isTime) { ex.isTime = true; ex.eliteSeconds = eliteSeconds; }
   if (r.extended === true) ex.extra = true;
+  // Type de charge : poids libre / machine / poulie / poids du corps
+  ex.loadType = LOAD_TYPES[r.load_type] ? r.load_type : (r.bodyweight === true ? "pdc" : null);
+  // Variantes possibles (ex. curl pupitre : libre / machine / poulie) avec leur niveau Challenger
+  if (isPlainObj(r.variants)) {
+    const v = {}; Object.entries(r.variants).forEach(([t, x]) => { if (LOAD_TYPES[t] && Number(x) > 0) v[t] = Number(x); });
+    if (Object.keys(v).length > 1) ex.variants = v;
+  }
   const eq = strOr(r.equipment, null, 60); if (eq) ex.equipment = eq;
   if (!ex.tips.length && ex.extra) ex.tips = ["Exercice de la base étendue — ajuste la charge et progresse régulièrement."];
   return ex;
@@ -315,12 +364,18 @@ function installExercises(rows) {
   return EXERCISES.length;
 }
 const EXDB_COLS = "key,muscle,name,icon,elite_ratio,bodyweight,per_hand,muscles,equipment,aliases,tips,yt_query,is_time,elite_seconds,extended,zone,sort_order";
+const EXDB_COLS_V2 = EXDB_COLS + ",load_type,variants"; // colonnes ajoutées par supabase/exercises.sql (sections 4 et 5)
 async function fetchExercisesFromSupabase() {
   const sb = await getSupabase(); if (!sb) return null;
   const rows = [];
+  let cols = EXDB_COLS_V2;
   for (let from = 0; from < 20000; from += 1000) {   // Supabase renvoie 1000 lignes max par requête
-    const { data, error } = await sb.from("exercises").select(EXDB_COLS).eq("active", true)
+    let { data, error } = await sb.from("exercises").select(cols).eq("active", true)
       .order("sort_order", { ascending: true }).range(from, from + 999);
+    if (error && cols === EXDB_COLS_V2 && from === 0) { // base pas encore mise à jour : sans load_type
+      cols = EXDB_COLS;
+      ({ data, error } = await sb.from("exercises").select(cols).eq("active", true).order("sort_order", { ascending: true }).range(from, from + 999));
+    }
     if (error) { console.warn("APEX exercices (Supabase) :", error.message); return null; }
     rows.push(...(data || []));
     if (!data || data.length < 1000) break;
@@ -804,15 +859,35 @@ function rankTop(ex, bw) {
     // exos au poids du corps : setPerf renvoie le LEST. On normalise la charge TOTALE
     // (corps + lest) puis on retire le poids réel -> les lourds ne sont plus pénalisés
     // de devoir soulever leur propre masse.
-    const total = (1 + ex.eliteRatio) * e;
-    return Math.max(0.15 * ex.eliteRatio * e, total - Number(bw));
+    const r = exEliteRatio(ex);
+    const total = (1 + r) * e;
+    return Math.max(0.15 * r * e, total - Number(bw));
   }
-  return ex.eliteRatio * e;
+  return exEliteRatio(ex) * e;
+}
+/* Rang d'un exercice calé sur les niveaux de Strength Level (strengthlevel.fr).
+   eliteRatio = niveau « Élite » du site (1RM, homme de 75 kg) = entrée en Challenger.
+   RANK_LEVELS[i] = part du niveau Élite qu'il faut pour ENTRER dans le rang i :
+     Bronze 0 · Argent 35 % (Débutant) · Or 49 % (Novice) · Platine 64 % (Intermédiaire)
+     Diamant 72 % · Maître 81 % (Avancé) · Grand Maître 90 % · Challenger 100 % (Élite).
+   Le « score » (0..1) reste découpé en 8 parts égales pour l'affichage : on convertit
+   la part du niveau Élite en score par interpolation. Challenger 3 = 120 % du niveau Élite. */
+const RANK_LEVELS = [0, 0.35, 0.49, 0.64, 0.72, 0.81, 0.90, 1.0, 1.2];
+function ratioToScore(ratio) {
+  const r = Math.max(0, ratio), n = RANK_LEVELS.length - 1;
+  if (r >= RANK_LEVELS[n]) return 1;
+  let i = 0; while (r >= RANK_LEVELS[i + 1]) i++;
+  return (i + (r - RANK_LEVELS[i]) / (RANK_LEVELS[i + 1] - RANK_LEVELS[i])) / n;
+}
+function scoreToRatio(score) {
+  const n = RANK_LEVELS.length - 1, x = Math.max(0, Math.min(1, score)) * n;
+  const i = Math.min(n - 1, Math.floor(x));
+  return RANK_LEVELS[i] + (x - i) * (RANK_LEVELS[i + 1] - RANK_LEVELS[i]);
 }
 function perfToScore(ex, best1RM, bw) {
   if (!best1RM || !bw) return 0;
   const target = rankTop(ex, bw); if (target <= 0) return 0;
-  return Math.max(0, Math.min(1, best1RM / target));
+  return ratioToScore(best1RM / target);
 }
 function estimate1RM(weight, reps) {
   const w = Number(weight), r = Number(reps); if (!w || !r) return 0;
@@ -863,14 +938,14 @@ function rankTable(ex, bw) {
   return TIERS.map((t, i) => {
     const score = i / TIERS.length + 1e-6;
     if (i === 0) return { tier: t, text: "Dès la 1re perf" };
-    if (ex.isTime) return { tier: t, text: `${Math.ceil(score * ex.eliteSeconds)} s` };
+    if (ex.isTime) return { tier: t, text: `${Math.ceil(scoreToRatio(score) * ex.eliteSeconds)} s` };
     if (!bw) return { tier: t, text: "—" };
     if (ex.bw) {
-      const lest = score * rankTop(ex, bw);
+      const lest = scoreToRatio(score) * rankTop(ex, bw);
       const reps = Math.max(1, Math.ceil(30 * lest / bw));
       return { tier: t, text: `${reps} reps au PDC`, alt: `ou PDC + ${Math.ceil(lest)} kg × 1` };
     }
-    const kg = Math.ceil(score * rankTop(ex, bw) * 2) / 2;
+    const kg = Math.ceil(scoreToRatio(score) * rankTop(ex, bw) * 2) / 2;
     return { tier: t, text: `${kg} kg${ex.perHand ? "/main" : ""} × 1`, alt: `ou ${Math.ceil(kg / (1 + 8 / 30) * 2) / 2} kg × 8` };
   });
 }
@@ -937,8 +1012,8 @@ function nextRankTarget(ex, best1RM, bw) {
   const nextScore = Math.min(0.9999, (idx + 1) * step + 1e-6);
   // inverse de perfToScore pour trouver la charge cible
   let target1RM;
-  if (ex.isTime) target1RM = Math.ceil(nextScore * ex.eliteSeconds);
-  else target1RM = Math.ceil(nextScore * rankTop(ex, bw));
+  if (ex.isTime) target1RM = Math.ceil(scoreToRatio(nextScore) * ex.eliteSeconds);
+  else target1RM = Math.ceil(scoreToRatio(nextScore) * rankTop(ex, bw));
   const nr = scoreToRank(nextScore);
   return { top: false, target1RM, nextLabel: `${nr.tier.label} ${nr.sub}`, isTime: ex.isTime,
     delta: best1RM ? Math.max(0, target1RM - best1RM) : target1RM };
@@ -959,7 +1034,7 @@ const store = {
   get(k, fb) { try { const v = window.localStorage.getItem(k); return v ? sanitizeJson(JSON.parse(v)) : (mem[k] ?? fb); } catch { return mem[k] ?? fb; } },
   set(k, val) { mem[k] = val; if (_wiping) return; try { window.localStorage.setItem(k, JSON.stringify(val)); } catch {} },
 };
-const K = { profile: "apex_profile", lifts: "apex_lifts", routines: "apex_routines", history: "apex_history", prs: "apex_prs", xp: "apex_xp", cardio: "apex_cardio", onboarded: "apex_onboarded", exphotos: "apex_exphotos", exvids: "apex_exvids", gyms: "apex_gyms", lifetime: "apex_lifetime", goals: "apex_goals", ranks: "apex_ranks" };
+const K = { profile: "apex_profile", lifts: "apex_lifts", routines: "apex_routines", history: "apex_history", prs: "apex_prs", xp: "apex_xp", cardio: "apex_cardio", onboarded: "apex_onboarded", exphotos: "apex_exphotos", exvids: "apex_exvids", gyms: "apex_gyms", lifetime: "apex_lifetime", goals: "apex_goals", ranks: "apex_ranks", exvariants: "apex_exvariants" };
 
 /* ----------------------------- UI BITS -------------------------------- */
 function hexPoints(cx, cy, r) {
@@ -1645,7 +1720,26 @@ export default function App() {
   return <AppMain />;
 }
 
+/* Molette et glisser-déposer à la souris sur les rangées qui défilent horizontalement (.apx-seg). */
+function useHorizontalScrollHelpers() {
+  useEffect(() => {
+    const onWheel = (e) => {
+      const el = e.target.closest?.(".apx-seg, .apx-chips");
+      if (!el || el.scrollWidth <= el.clientWidth || Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+      el.scrollLeft += e.deltaY; e.preventDefault();
+    };
+    let drag = null;
+    const onDown = (e) => { const el = e.target.closest?.(".apx-seg"); if (el && e.pointerType === "mouse" && el.scrollWidth > el.clientWidth) drag = { el, x: e.clientX, left: el.scrollLeft, moved: false }; };
+    const onMove = (e) => { if (!drag) return; const dx = e.clientX - drag.x; if (Math.abs(dx) > 4) drag.moved = true; drag.el.scrollLeft = drag.left - dx; };
+    const onUp = (e) => { if (drag?.moved) { const stop = (ev) => { ev.stopPropagation(); ev.preventDefault(); }; window.addEventListener("click", stop, { capture: true, once: true }); } drag = null; };
+    document.addEventListener("wheel", onWheel, { passive: false });
+    document.addEventListener("pointerdown", onDown); document.addEventListener("pointermove", onMove); document.addEventListener("pointerup", onUp);
+    return () => { document.removeEventListener("wheel", onWheel); document.removeEventListener("pointerdown", onDown); document.removeEventListener("pointermove", onMove); document.removeEventListener("pointerup", onUp); };
+  }, []);
+}
+
 function AppMain() {
+  useHorizontalScrollHelpers();
   const [profile, setProfile] = useState(() => store.get(K.profile, null));
   const [onboarded, setOnboarded] = useState(() => store.get(K.onboarded, false));
   const [tab, setTab] = useState("accueil");
@@ -1673,6 +1767,11 @@ function AppMain() {
   const setExPhoto = (exKey, dataUrl) => setExPhotos((p) => { const n = { ...p }; if (dataUrl) n[exKey] = dataUrl; else delete n[exKey]; return n; });
   // Vidéos YouTube personnalisées par exercice : { [exKey]: videoId }
   const [exVids, setExVids] = useState(() => store.get(K.exvids, {}));
+  // Variante choisie par exercice (poids libre / machine / poulie / poids du corps)
+  const [exVariants, setExVariants] = useState(() => store.get(K.exvariants, {}));
+  useEffect(() => store.set(K.exvariants, exVariants), [exVariants]);
+  syncVariantChoice(exVariants);
+  const setExVariant = (exKey, type) => setExVariants((p) => ({ ...p, [exKey]: type }));
   const setExVid = (exKey, videoId) => setExVids((p) => { const n = { ...p }; if (videoId) n[exKey] = videoId; else delete n[exKey]; return n; });
   // Salles de sport : [{ id, name, createdAt, lastUsed }]
   const [gyms, setGyms] = useState(() => store.get(K.gyms, []));
@@ -1917,7 +2016,7 @@ function AppMain() {
   useEffect(() => { if (ranks) store.set(K.ranks, ranks); }, [ranks]);
   const rankCtxArgs = () => ({ exercises: EX_BY_KEY, now: Date.now() });
   const rankStateFrom = (liftsArg, historyArg) => computeRankState(liftsArg, historyArg, bw, rankCtxArgs());
-  const rankData = useMemo(() => rankStateFrom(lifts, history), [lifts, history, bw, EXERCISES.length]);
+  const rankData = useMemo(() => rankStateFrom(lifts, history), [lifts, history, bw, EXERCISES.length, exVariants]);
   const muscleScores = rankData.muscleScores;
   const overall = rankData.score;
   // Migration unique (ancien système ou défis) : l'ancien rang est gardé pour mémoire.
@@ -1940,7 +2039,7 @@ function AppMain() {
   const showExosOfTier = (tierIdx) => { setRankPage(false); setExoTierFilter(tierIdx == null ? [] : [tierIdx]); goTo("exos", "catalogue"); };
   const targetForTier = (exKey, tierIdx) => {
     const ex = EX_BY_KEY[exKey]; if (!ex || !bw) return null;
-    const v = Math.ceil(((tierIdx + 0.001) / TIERS.length) * rankTop(ex, bw));
+    const v = Math.ceil(scoreToRatio((tierIdx + 0.001) / TIERS.length) * rankTop(ex, bw));
     return ex.isTime ? `Objectif : tenir ${v} s` : `Objectif : 1RM ${fmt1RM(ex, v)} (actuel ${fmt1RM(ex, lifts[exKey]?.best1RM)})`;
   };
   // Résumé public (amis / classements / défis) — publié automatiquement si un pseudo public existe.
@@ -2176,7 +2275,7 @@ function AppMain() {
       backgroundSize: "cover", backgroundPosition: "center center", backgroundAttachment: "fixed", backgroundRepeat: "no-repeat",
     } : S.app}>
       <RankCtx.Provider value={rankCtxValue}>
-      <ExoCtx.Provider value={{ lifts, prs, bw, exStats }}>
+      <ExoCtx.Provider value={{ lifts, prs, bw, exStats, exVariants, setExVariant }}>
       <style>{KEYFRAMES}</style>
       <Toast msg={toast} />
       <header style={S.header}>
@@ -2238,7 +2337,7 @@ function AppMain() {
               onStart={(r) => setPendingStart(r)} onExport={(r) => exportRoutine(r, flash)} onAddPreset={addPreset}
               cardio={cardio} bw={bw} onAddCardio={addCardio} onClearCardio={() => setCardio([])} />)}
         {tab === "exos" && <ExosHub sub={exosSub} setSub={setExosSub} onOpen={setExoDetail}
-          exoProps={{ lifts, prs, bw, exoCount, exPhotos, onSetPhoto: setExPhoto, tierFilter: exoTierFilter, setTierFilter: setExoTierFilter }}
+          exoProps={{ lifts, prs, bw, exoCount, exPhotos, onSetPhoto: setExPhoto, tierFilter: exoTierFilter, setTierFilter: setExoTierFilter, exVariants }}
           bestProps={{ lifts, bw, muscleScores, exStats, history }} />}
         {tab === "amis" && <FriendsHub account={account} profile={profile} setProfile={setProfile} myStats={myStats} flash={flash} goTo={goTo}
           sub={amisSub} setSub={setAmisSub} onCounts={setSocialCount} />}
@@ -4961,7 +5060,8 @@ function ExoDetail({ exKey, history, lifts, prs, bw, exStats, anomalies, goals =
           <ExoThumb exKey={exKey} photo={exPhotos && exPhotos[exKey]} size={52} editable onPhoto={onSetPhoto} />
           <div style={{ flex: 1, minWidth: 0 }}>
             <div style={{ fontWeight: 900, fontSize: 19, lineHeight: 1.15 }}>{ex.name}</div>
-            <div style={{ fontSize: 12, opacity: 0.6, marginTop: 2 }}>{ex.bw && <span style={S.pdTag}>PD</span>}{muscleLabel(ex.primary)}{ex.perHand ? " · charge par main" : ""}{ex.equipment ? ` · ${ex.equipment}` : ""}</div>
+            <div style={{ fontSize: 12, opacity: 0.6, marginTop: 2 }}><LoadTag ex={ex} />{muscleLabel(ex.primary)}{ex.perHand ? " · charge par main" : ""}</div>
+            <VariantPicker ex={ex} />
           </div>
           <button style={S.closeBtn} onClick={onClose} aria-label="Fermer">✕</button>
         </div>
@@ -5121,14 +5221,14 @@ function RanksTab({ muscleScores, bw }) {
 function Radar({ scores }) {
   const size = 260, cx = size / 2, cy = size / 2, R = size / 2 - 34, keys = MUSCLES, n = keys.length;
   const pt = (i, r) => { const a = (Math.PI * 2 * i) / n - Math.PI / 2; return [cx + r * Math.cos(a), cy + r * Math.sin(a)]; };
-  const poly = keys.map((m, i) => pt(i, R * Math.max(0.04, scores[m.key])).join(",")).join(" ");
+  const poly = keys.map((m, i) => pt(i, R * Math.min(1, Math.max(0.04, scores[m.key]))).join(",")).join(" ");
   return (
     <div style={{ display: "flex", justifyContent: "center", marginTop: 8 }}>
       <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`}>
         {[0.25, 0.5, 0.75, 1].map((g) => <polygon key={g} points={keys.map((_, i) => pt(i, R * g).join(",")).join(" ")} fill="none" stroke="#262b35" strokeWidth="1" />)}
         {keys.map((_, i) => { const [x, y] = pt(i, R); return <line key={i} x1={cx} y1={cy} x2={x} y2={y} stroke="#262b35" strokeWidth="1" />; })}
         <polygon points={poly} fill="rgba(224,36,94,.22)" stroke="#e0245e" strokeWidth="2" style={{ animation: "fadeIn .6s ease" }} />
-        {keys.map((m, i) => { const [x, y] = pt(i, R * Math.max(0.04, scores[m.key])); return <circle key={m.key} cx={x} cy={y} r="3" fill="#ff5c8a" />; })}
+        {keys.map((m, i) => { const [x, y] = pt(i, R * Math.min(1, Math.max(0.04, scores[m.key]))); return <circle key={m.key} cx={x} cy={y} r="3" fill="#ff5c8a" />; })}
         {keys.map((m, i) => { const [x, y] = pt(i, R + 18); return <text key={m.key} x={x} y={y} fontSize="9.5" fill="#8a92a0" textAnchor="middle" dominantBaseline="middle">{m.label}</text>; })}
       </svg>
     </div>
@@ -5136,32 +5236,35 @@ function Radar({ scores }) {
 }
 
 /* ---------------------------- MUSCLES --------------------------------- */
-function ExoByMuscle({ lifts, prs, bw, exoCount, exPhotos, onSetPhoto, onOpen, tierFilter = [], setTierFilter = () => {} }) {
+function ExoByMuscle({ lifts, prs, bw, exoCount, exPhotos, onSetPhoto, onOpen, tierFilter = [], setTierFilter = () => {}, exVariants }) {
   const [openMuscle, setOpenMuscle] = useState(MUSCLES[0].key);
   const [openExo, setOpenExo] = useState(null);
   const [search, setSearch] = useState("");
   const [filterMuscles, setFilterMuscles] = useState([]); // [] = tous
+  const [filterLoad, setFilterLoad] = useState([]);       // [] = tous types de charge
+  const toggleLoad = (k) => setFilterLoad((p) => p.includes(k) ? p.filter((x) => x !== k) : [...p, k]);
 
   const toggleFilter = (k) => setFilterMuscles((p) => p.includes(k) ? p.filter((x) => x !== k) : [...p, k]);
   // Rang de chaque exercice renseigné (même calcul que l'emblème) -> filtre « mes exos Or / Platine… »
   const tierOf = (ex) => (lifts[ex.key]?.best1RM && bw ? scoreToRank(perfToScore(ex, lifts[ex.key].best1RM, bw)).tierIdx : null);
-  const tierCounts = useMemo(() => { const c = TIERS.map(() => 0); EXERCISES.forEach((e) => { const t = tierOf(e); if (t != null) c[t]++; }); return c; }, [lifts, bw]);
+  const tierCounts = useMemo(() => { const c = TIERS.map(() => 0); EXERCISES.forEach((e) => { const t = tierOf(e); if (t != null) c[t]++; }); return c; }, [lifts, bw, exVariants]);
   const toggleTier = (i) => setTierFilter(tierFilter.includes(i) ? tierFilter.filter((x) => x !== i) : [...tierFilter, i]);
   const q = search.trim().toLowerCase();
 
   // mode recherche/filtre : liste plate de résultats
-  const searching = q.length > 0 || filterMuscles.length > 0 || tierFilter.length > 0;
+  const searching = q.length > 0 || filterMuscles.length > 0 || tierFilter.length > 0 || filterLoad.length > 0;
   const results = useMemo(() => {
     if (!searching) return [];
     const list = EXERCISES.filter((e) => {
       if (filterMuscles.length && !filterMuscles.includes(e.primary) && !filterMuscles.some((m) => e.muscles[m])) return false;
       if (q && !e.name.toLowerCase().includes(q)) return false;
       if (tierFilter.length && !tierFilter.includes(tierOf(e))) return false;
+      if (filterLoad.length && !exAllowedTypes(e).some((t) => filterLoad.includes(t))) return false;
       return true;
     });
     if (tierFilter.length) list.sort((a, b) => perfToScore(b, lifts[b.key].best1RM, bw) - perfToScore(a, lifts[a.key].best1RM, bw));
     return list.slice(0, tierFilter.length ? 400 : 80);
-  }, [q, filterMuscles, tierFilter, searching, lifts, bw]);
+  }, [q, filterMuscles, tierFilter, filterLoad, searching, lifts, bw, exVariants]);
 
   const renderExoCard = (ex) => {
     const rec = lifts[ex.key];
@@ -5172,7 +5275,7 @@ function ExoByMuscle({ lifts, prs, bw, exoCount, exPhotos, onSetPhoto, onOpen, t
         <div onClick={() => onOpen && onOpen(ex.key)} style={{ display: "flex", alignItems: "center", gap: 12, cursor: "pointer" }}>
           <ExoThumb exKey={ex.key} photo={exPhotos && exPhotos[ex.key]} size={44} editable onPhoto={onSetPhoto} />
           <div style={{ flex: 1 }}><div style={{ fontWeight: 700, fontSize: 14 }}>{ex.name}{ex.perHand ? <span style={{ fontSize: 11, opacity: 0.5, fontWeight: 500 }}> /main</span> : null}</div>
-            <div style={{ fontSize: 11.5, opacity: 0.55, marginBottom: 4 }}>{ex.bw ? <span style={S.pdTag}>PD</span> : null}{rec?.best1RM ? (ex.isTime ? `Record : ${Math.round(rec.best1RM)}s` : `1RM estimé : ${fmt1RM(ex, rec.best1RM)}`) : (ex.equipment ? ex.equipment : "Pas encore classé")}{exoCount(ex.key) > 0 ? ` · fait ${exoCount(ex.key)}×` : ""}</div>
+            <div style={{ fontSize: 11.5, opacity: 0.55, marginBottom: 4 }}><LoadTag ex={ex} />{rec?.best1RM ? (ex.isTime ? `Record : ${Math.round(rec.best1RM)}s` : `1RM estimé : ${fmt1RM(ex, rec.best1RM)}`) : (ex.equipment ? ex.equipment : "Pas encore classé")}{exoCount(ex.key) > 0 ? ` · fait ${exoCount(ex.key)}×` : ""}</div>
             {rec?.best1RM ? <ExoPR exKey={ex.key} showBadge={false} />
               : <span style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 11.5, fontWeight: 700, padding: "3px 9px", borderRadius: 20,
                                background: "color-mix(in srgb, var(--accent,#e0245e) 10%, transparent)", color: "var(--accent,#e0245e)" }}>
@@ -5193,7 +5296,16 @@ function ExoByMuscle({ lifts, prs, bw, exoCount, exPhotos, onSetPhoto, onOpen, t
           {MUSCLES.map((m) => (
             <button key={m.key} onClick={() => toggleFilter(m.key)} style={{ ...S.chipBtn, ...(filterMuscles.includes(m.key) ? S.chipBtnOn : {}) }}>{m.label}</button>
           ))}
-          {searching && <button onClick={() => { setSearch(""); setFilterMuscles([]); setTierFilter([]); }} style={{ ...S.chipBtn, color: "#ef4444" }}>✕ Effacer</button>}
+          {searching && <button onClick={() => { setSearch(""); setFilterMuscles([]); setTierFilter([]); setFilterLoad([]); }} style={{ ...S.chipBtn, color: "#ef4444" }}>✕ Effacer</button>}
+        </div>
+        <div style={{ fontSize: 11.5, opacity: 0.55, marginTop: 10, fontWeight: 700 }}>Type de charge</div>
+        <div className="apx-chips" style={S.chipScroll}>
+          {Object.entries(LOAD_TYPES).map(([k, t]) => (
+            <button key={k} onClick={() => toggleLoad(k)}
+              style={{ ...S.chipBtn, ...(filterLoad.includes(k) ? { ...S.chipBtnOn, borderColor: t.color } : {}) }}>
+              <span style={{ display: "inline-block", width: 8, height: 8, borderRadius: "50%", background: t.color, marginRight: 6 }} />{t.label}
+            </button>
+          ))}
         </div>
         <div style={{ fontSize: 11.5, opacity: 0.55, marginTop: 10, fontWeight: 700 }}>Mes exercices par rang</div>
         <div className="apx-chips" style={S.chipScroll}>
@@ -5842,6 +5954,7 @@ function SessionLogger({ session, onChange, lastSessionSets, prs, muscleScores, 
                   <ExoThumb exKey={ex.key} photo={exPhotos && exPhotos[ex.key]} size={42} editable onPhoto={onSetPhoto} />
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div style={{ fontWeight: 800, fontSize: 15.5, lineHeight: 1.2, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{meta.name}</div>
+                    <VariantPicker ex={meta} compact />
                     <div style={{ fontSize: 12, opacity: 0.6, marginTop: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                       {doneCount}/{ex.sets.length} séries{last ? ` · avant : ${last.filter((s) => setValid(meta, s)).slice(0, 3).map((s) => meta.isTime ? `${s.secs}s` : `${isPD(meta, s) ? (Number(s.weight) ? "PD+" + s.weight : "PD") : s.weight}×${s.reps}`).join(", ")}` : ""}
                     </div>
@@ -6001,6 +6114,7 @@ function SessionLogger({ session, onChange, lastSessionSets, prs, muscleScores, 
         <div style={S.logBottom}>
         <button style={{ ...S.btnPrimary, width: "100%", padding: 15, fontSize: 15.5 }}
           onClick={() => onFinish({ routineId: routine.id, name: routine.name, durationSec: elapsed, gymId: gym?.id || null, gymName: gym?.name || "", exercises: data.map((ex) => ({ key: ex.key, note: ex.note || "", rest: ex.rest || 90, ...(ex.ss ? { ss: ex.ss } : {}),
+            ...(EX_BY_KEY[ex.key]?.variants ? { variant: exVariantOf(EX_BY_KEY[ex.key]) } : {}),
             // les séries pré-remplies jamais touchées ni validées ne sont pas enregistrées
             sets: ex.sets.filter((st) => !st.pre).map(({ done, pre, ...rest }) => rest) })).filter((ex) => ex.sets.length) })}>
           ✓ Terminer la séance ({fmtTime(elapsed)})
@@ -6545,11 +6659,10 @@ const S = {
   gymChip: { display: "inline-flex", alignItems: "center", gap: 4, padding: "5px 11px", borderRadius: 99, background: "var(--chip-bg,rgba(255,255,255,.05))", border: "1px solid var(--card-border,#1f2530)", fontSize: 12.5, fontWeight: 700 },
 };
 const KEYFRAMES = `
-  /* PC (souris) : les rangées de puces et d'onglets passent à la ligne au lieu de déborder sans pouvoir défiler */
-  @media (hover: hover) and (pointer: fine) {
-    .apx-chips { flex-wrap: wrap !important; overflow-x: visible !important; row-gap: 6px; }
-    .apx-seg { flex-wrap: wrap !important; overflow-x: visible !important; }
-  }
+  /* Rangées de puces : toujours sur plusieurs lignes (rien ne sort de l'écran, sur PC comme sur mobile) */
+  .apx-chips { flex-wrap: wrap !important; overflow-x: visible !important; row-gap: 6px; }
+  /* Onglets : sur grand écran, retour à la ligne ; sinon défilement (doigt, molette, glisser) */
+  @media (min-width: 600px) { .apx-seg { flex-wrap: wrap !important; overflow-x: visible !important; } }
   @keyframes float { 0%,100%{transform:translateY(0)} 50%{transform:translateY(-6px)} }
   @keyframes fadeIn { from{opacity:0} to{opacity:1} }
   @keyframes popIn { from{opacity:0;transform:scale(.8)} to{opacity:1;transform:scale(1)} }

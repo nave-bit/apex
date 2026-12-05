@@ -74,3 +74,28 @@ Le rang lui-même n'est pas stocké : il est recalculé à chaque fois. Il refl�
 
 ## Migration
 Le rang est recalculé avec les nouvelles règles pour tout le monde. L'ancien rang (système à score) est gardé pour mémoire. Les dates de la version « défis » sont reprises.
+
+## Niveau de chaque exercice (calé sur Strength Level)
+- Le niveau Challenger d'un exercice correspond au niveau **Élite** de [Strength Level](https://strengthlevel.fr/standards-de-force), pour un homme de 75 kg (colonne `elite_ratio` = 1RM Élite / 75). Il est corrigé pour le poids de corps de chaque utilisateur.
+- Les rangs suivent les niveaux du site (`RANK_LEVELS` dans `src/App.jsx`, en part du niveau Élite) :
+
+| Rang | Part du niveau Élite | Niveau Strength Level |
+|---|---|---|
+| Bronze | 0 % | — |
+| Argent | 35 % | Débutant |
+| Or | 49 % | Novice |
+| Platine | 64 % | Intermédiaire |
+| Diamant | 72 % | entre Intermédiaire et Avancé |
+| Maître | 81 % | Avancé |
+| Grand Maître | 90 % | entre Avancé et Élite |
+| Challenger | 100 % (Challenger 3 = 120 %) | Élite |
+
+- Valeurs fixées à la main : Butterfly à 170 kg, Développé couché à 163,5 kg.
+- Les valeurs sont listées dans le tableau « APEX — Poids Challenger par exercice ». Pour en changer une, modifiez `elite_ratio` dans `supabase/exercises.sql` (valeur en kg divisée par 75) et dans `public/exercices.json`.
+- **Type de charge** (`load_type`) : `libre`, `machine`, `poulie`, `pdc`. Chaque exercice affiche une étiquette, et Exos › Catalogue propose un filtre « Type de charge ». Les variantes machine les plus courantes ont un nom en français, par exemple « Curl pupitre (machine) » et « Curl pupitre (barre EZ) ».
+
+### Tous les exercices et variantes
+- **620 exercices** ont un niveau basé sur Strength Level : 58 avec la valeur du site (ou la vôtre), les autres estimés à partir du mouvement le plus proche, avec un coefficient. Par exemple, Glute bridge = 80 % du hip thrust, et Mollets assis = 60 % des mollets machine. La liste complète est dans `challenger-tous-les-exercices.csv`.
+- **316 exercices gardent leur valeur d'origine** : étirements, cardio, pliométrie, strongman et gainage chronométré, où un classement de force n'a pas de sens.
+- **Variantes** (colonne `variants`) : pour 23 exercices de base, on choisit sur quoi on le fait, soit dans la fiche de l'exercice (« Fait sur : … »), soit pendant la séance. Seules les variantes possibles sont proposées. La presse à cuisses ou le leg curl ne proposent que « Machine », et les tractions ou les dips que « Poids du corps ». Chaque variante a son propre niveau : le développé militaire à la machine demande 1,44 fois plus que le libre (Strength Level : 138 kg contre 96 kg).
+- Le choix de variante est enregistré par exercice (`apex_exvariants`, synchronisé) et noté dans chaque séance.
