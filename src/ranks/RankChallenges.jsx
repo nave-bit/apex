@@ -41,11 +41,11 @@ function statusLine(v) {
   return `${v.tier.label} · préparation au défi ${v.nextTier.label} : ${pct(v.next.avg)} (${v.next.readyCount}/${v.next.needReady} exos prêts)`;
 }
 
-function MuscleChallenge({ v, label, RankBadge, score, onStart, onAbandon }) {
+function MuscleChallenge({ v, label, RankBadge, score, onStart, onAbandon, onOpen }) {
   const [open, setOpen] = useState(false);
   const accent = v.nextTier?.glow || v.tier?.glow || "#8a92a0";
   return (
-    <div style={st.row} onClick={() => setOpen((o) => !o)}>
+    <div style={st.row} onClick={() => (onOpen ? onOpen(v.muscle) : setOpen((o) => !o))}>
       <div style={st.head}>
         {v.ranked && RankBadge ? <RankBadge score={score} size={34} muscleKey={v.muscle} clickable={false} /> : <div style={st.nc}>NC</div>}
         <div style={{ flex: 1, minWidth: 0 }}>
@@ -53,7 +53,7 @@ function MuscleChallenge({ v, label, RankBadge, score, onStart, onAbandon }) {
           <div style={st.sub}>{statusLine(v)}</div>
         </div>
         {v.legacy && <span style={st.chip} title="Rang de l'ancien système, conservé pour mémoire">ancien : {v.legacy.label || v.legacy.tier}</span>}
-        <span style={{ opacity: 0.4 }}>{open ? "▾" : "▸"}</span>
+        <span style={{ opacity: 0.4 }}>{onOpen ? "›" : open ? "▾" : "▸"}</span>
       </div>
 
       {open && (
@@ -123,7 +123,7 @@ function MuscleChallenge({ v, label, RankBadge, score, onStart, onAbandon }) {
 /* views   : résultat de computeAllViews(...).views
    scores  : idem .scores (pour l'emblème)
    muscles : [{ key, label }] dans l'ordre d'affichage */
-export default function RankChallenges({ views, scores, muscles, RankBadge, onStart, onAbandon, cardStyle, titleStyle }) {
+export default function RankChallenges({ views, scores, muscles, RankBadge, onStart, onAbandon, onOpen, cardStyle, titleStyle }) {
   const order = { in_progress: 0, null: 1, not_ready: 2, cooldown: 3, no_bodyweight: 4, unranked: 5, maxed: 6 };
   const list = muscles.filter((m) => views[m.key])
     .sort((a, b) => (order[views[a.key].blocked] ?? 9) - (order[views[b.key].blocked] ?? 9) || (scores[b.key] || 0) - (scores[a.key] || 0));
@@ -132,12 +132,12 @@ export default function RankChallenges({ views, scores, muscles, RankBadge, onSt
       <div style={titleStyle}>⚔️ Défis de rang</div>
       <div style={{ ...st.sub, marginBottom: 10 }}>
         On monte d'un seul rang à la fois, en réussissant un défi de 10 exercices propre à chaque muscle.
-        Touche un muscle pour voir les objectifs.
+        Touche un muscle pour ouvrir son défi.
       </div>
       <div style={{ display: "grid", gap: 8 }}>
         {list.map((m) => (
           <MuscleChallenge key={m.key} v={views[m.key]} label={m.label} score={scores[m.key]} RankBadge={RankBadge}
-            onStart={onStart} onAbandon={onAbandon} />
+            onStart={onStart} onAbandon={onAbandon} onOpen={onOpen} />
         ))}
       </div>
     </section>
