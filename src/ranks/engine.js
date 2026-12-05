@@ -1,34 +1,35 @@
 /* =========================================================================
-   APEX — Rangs par muscle : MOTEUR (logique pure, sans React ni stockage)
+   APEX — Rang global par défis : MOTEUR (logique pure, sans React ni stockage)
    -------------------------------------------------------------------------
    Règles :
-   1. Un muscle est « Non classé » tant que l'utilisateur n'a pas fait au moins
+   1. Un muscle est « classé » quand l'utilisateur a fait au moins
       MIN_DISTINCT_EXERCISES exercices qui le travaillent, chacun sur au moins
-      MIN_SESSIONS_PER_EXERCISE séances (jours distincts). Il entre alors en Bronze.
-   2. On ne monte qu'en réussissant le défi de passage vers le rang suivant :
-      10 exercices, chacun avec un objectif (charge × reps, reps, ou durée)
-      exprimé en multiple du poids de corps.
-   3. Le défi n'est lançable que si les séances récentes prouvent que
-      l'utilisateur en est capable (préparation ≥ seuils de config.js).
-   4. Une tentative dure ATTEMPT_DAYS jours. Chaque exercice est validé par une
-      série enregistrée PENDANT la tentative qui atteint l'objectif. Les 10 validés
-      = montée d'un rang. Sinon échec, et on peut retenter après RETRY_COOLDOWN_DAYS.
+      MIN_SESSIONS_PER_EXERCISE séances. Le rang global apparaît (Bronze) quand
+      au moins MIN_RANKED_MUSCLES muscles sont classés. Avant : « Non classé ».
+   2. On ne monte qu'en réussissant le défi du rang visé : 10 exercices (un par
+      groupe musculaire), objectifs en multiple du poids de corps, plus durs à
+      chaque rang.
+   3. Le défi n'est lançable que si les séances récentes montrent que
+      l'utilisateur est proche des objectifs (seuils dans config.js).
+   4. Une fois lancé, l'utilisateur coche les exercices réussis (une série de
+      séance qui atteint l'objectif les coche aussi automatiquement). Il valide
+      son défi : PASS_MIN réussis (8/10 par défaut) = montée d'un rang, sinon
+      échec et nouvelle tentative possible après RETRY_COOLDOWN_DAYS.
+      À l'échéance (ATTEMPT_DAYS), le défi est jugé automatiquement.
 
-   Toutes les fonctions sont pures : elles prennent un état et renvoient un
-   nouvel état (jamais de mutation). La validation d'une tentative est
-   recalculée à partir de l'historique des séances : supprimer une séance ou
-   synchroniser un autre appareil donne toujours un résultat cohérent.
+   Fonctions pures : elles prennent un état et renvoient un nouvel état.
 
    ctx = {
-     exercises : { [key]: { key, name, bw, perHand, isTime, muscles, primary } },
+     exercises : { [key]: { key, name, bw, perHand, isTime, muscles } },
      bodyweight: number (kg),
      now?      : timestamp ms (défaut Date.now()),
-     settings? / challenges? / tiers? : surcharges de config.js (tests, A/B…)
+     settings? / challenges? / tiers? : surcharges de config.js (tests…)
    }
    ========================================================================= */
 import { TIERS as DEFAULT_TIERS, RANK_SETTINGS, CHALLENGES as DEFAULT_CHALLENGES } from "./config.js";
 
-export const RANKS_VERSION = 2;
+export const RANKS_VERSION = 3;
+export const MUSCLE_KEYS = ["pecs", "dos", "epaules", "biceps", "triceps", "quads", "ischios", "fessiers", "abdos", "mollets"];
 const DAY = 864e5;
 
 /* ------------------------------ helpers -------------------------------- */
@@ -42,14 +43,12 @@ const cfgOf = (ctx = {}) => ({
 });
 const num = (v) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
-const pick = (v, i) => (Array.isArray(v) ? v[Math.min(i, v.length - 1)] : v);
 const roundTo = (v, step) => Math.round(v / step) * step;
 const e1rm = (w, r) => (r <= 1 ? w : w * (1 + r / 30)); // Epley, comme le reste de l'appli
 const uid = () => Math.random().toString(36).slice(2, 10);
 const tsOf = (s) => { const t = +new Date(s?.date); return Number.isFinite(t) ? t : 0; };
 const dayOf = (ts) => new Date(ts).toISOString().slice(0, 10);
 
-/* Poids de corps effectif (correction allométrique, voir config.js). */
 export function effectiveBw(bw, settings = RANK_SETTINGS) {
   const S = { ...RANK_SETTINGS, ...settings };
   const b = clamp(num(bw), S.BW_MIN, S.BW_MAX);
@@ -57,7 +56,6 @@ export function effectiveBw(bw, settings = RANK_SETTINGS) {
 }
 
 /* ------------------------- index de l'historique ------------------------ */
-/* { exKey: [{ ts, day, sessionId, sets }] } trié par date croissante. */
 export function indexHistory(history) {
   const idx = {};
   (Array.isArray(history) ? history : []).forEach((s) => {
@@ -74,37 +72,33 @@ export function indexHistory(history) {
 }
 
 /* ------------------------------ objectifs ------------------------------ */
-/* Objectif concret d'un exercice du défi vers `toTier` (1..7) pour un poids de corps.
-   kind : "load" (charge × reps) | "bwload" (PDC + lest × reps) | "reps" | "time" */
-export function slotTarget(slot, toTier, bw, ctx = {}) {
+/* kind : "load" (charge × reps) | "bwload" (PDC + lest × reps) | "reps" | "time" */
+export function slotTarget(slot, bw, ctx = {}) {
   const { S, EX } = cfgOf(ctx);
   const ex = EX[slot.ex] || { key: slot.ex, name: slot.ex };
-  const i = toTier - 1;
-  const base = { exKey: slot.ex, name: ex.name || slot.ex, perHand: !!ex.perHand };
-  if (slot.secs != null) return { ...base, kind: "time", secs: pick(slot.secs, i) };
-  const reps = pick(slot.reps, i) || 1;
-  const x = slot.x != null ? pick(slot.x, i) : null;
-  if (x == null || (ex.bw && x <= 0)) return { ...base, kind: "reps", reps };
-  const kg = bw ? roundTo(x * effectiveBw(bw, S), S.LOAD_ROUNDING) : null;
-  return { ...base, kind: ex.bw ? "bwload" : "load", reps, x, kg };
+  const base = { exKey: slot.ex, name: ex.name || slot.ex, muscle: slot.muscle || ex.primary || null, perHand: !!ex.perHand };
+  if (slot.secs != null) return { ...base, kind: "time", secs: slot.secs };
+  const reps = slot.reps || 1;
+  if (slot.x == null || (ex.bw && slot.x <= 0)) return { ...base, kind: "reps", reps };
+  const kg = bw ? roundTo(slot.x * effectiveBw(bw, S), S.LOAD_ROUNDING) : null;
+  return { ...base, kind: ex.bw ? "bwload" : "load", reps, x: slot.x, kg };
 }
 
-export function challengeFor(muscle, toTier, bw, ctx = {}) {
-  const { C } = cfgOf(ctx);
-  return (C[muscle] || []).map((slot) => slotTarget(slot, toTier, bw, ctx));
+/* Les 10 objectifs du défi pour passer au rang `toTier` (1..7). */
+export function challengeFor(toTier, bw, ctx = {}) {
+  const { C, T } = cfgOf(ctx);
+  return (C[T[toTier]?.key] || []).map((slot) => slotTarget(slot, bw, ctx));
 }
 
-/* Texte lisible d'un objectif : « 46,5 kg × 5 (0,8 × PDC) ». */
 export function formatTarget(t) {
   const f = (v) => String(Math.round(v * 100) / 100).replace(".", ",");
   if (t.kind === "time") return `${t.secs} s`;
   if (t.kind === "reps") return `${t.reps} reps au poids du corps`;
-  if (t.kind === "bwload") return `PDC + ${t.kg == null ? "?" : f(t.kg)} kg × ${t.reps} (lest ${f(t.x)} × PDC)`;
-  return `${t.kg == null ? "?" : f(t.kg)} kg${t.perHand ? "/main" : ""} × ${t.reps} (${f(t.x)} × PDC)`;
+  if (t.kind === "bwload") return `PDC + ${t.kg == null ? "?" : f(t.kg)} kg × ${t.reps}`;
+  return `${t.kg == null ? "?" : f(t.kg)} kg${t.perHand ? "/main" : ""} × ${t.reps}`;
 }
 
 /* --------------------------- comparaison série ------------------------- */
-/* Rapport perf / objectif pour une série (1 = objectif atteint, en équivalent 1RM). */
 export function setReadiness(t, set, bw) {
   const reps = num(set?.reps), w = num(set?.weight);
   if (t.kind === "time") return t.secs ? num(set?.secs) / t.secs : 0;
@@ -114,20 +108,18 @@ export function setReadiness(t, set, bw) {
   const load = set?.pd ? num(bw) + w : w;
   return t.kg ? e1rm(load, reps) / e1rm(t.kg, t.reps) : 0;
 }
-/* La série valide-t-elle l'objectif ? */
-export function setMeetsTarget(t, set, bw, settings = RANK_SETTINGS) {
-  const S = { ...RANK_SETTINGS, ...settings };
+/* Une série de séance atteint-elle l'objectif (charge ET reps, ou durée) ? */
+export function setMeetsTarget(t, set, bw) {
   const reps = num(set?.reps), w = num(set?.weight), eps = 1e-9;
   if (t.kind === "time") return num(set?.secs) >= t.secs;
   if (t.kind === "reps") return reps >= t.reps;
   if (t.kg == null) return false;
-  if (S.VALIDATION === "e1rm") return setReadiness(t, set, bw) >= 1 - eps;
   const load = t.kind === "bwload" ? w : (set?.pd ? num(bw) + w : w);
   return reps >= t.reps && load + eps >= t.kg;
 }
 
-/* ----------------------------- éligibilité ----------------------------- */
-export function eligibility(muscle, idx, ctx = {}) {
+/* ----------------------------- classement ------------------------------ */
+export function muscleEligibility(muscle, idx, ctx = {}) {
   const { S, EX } = cfgOf(ctx);
   const o = S.ELIGIBILITY_OVERRIDES?.[muscle] || {};
   const needEx = o.MIN_DISTINCT_EXERCISES ?? S.MIN_DISTINCT_EXERCISES;
@@ -137,97 +129,91 @@ export function eligibility(muscle, idx, ctx = {}) {
     .filter(([k]) => (EX[k]?.muscles?.[muscle] || 0) >= share)
     .map(([k, list]) => ({ exKey: k, name: EX[k]?.name || k, sessions: new Set(list.map((e) => e.day)).size }))
     .sort((a, b) => b.sessions - a.sessions);
-  const qualified = perExercise.filter((e) => e.sessions >= needSes);
-  return { ok: qualified.length >= needEx, qualified: qualified.length, needExercises: needEx, needSessions: needSes, perExercise };
+  const qualified = perExercise.filter((e) => e.sessions >= needSes).length;
+  return { muscle, ok: qualified >= needEx, qualified, needExercises: needEx, needSessions: needSes, perExercise };
+}
+export function eligibility(idx, ctx = {}) {
+  const { S } = cfgOf(ctx);
+  const muscles = Object.fromEntries(MUSCLE_KEYS.map((m) => [m, muscleEligibility(m, idx, ctx)]));
+  const rankedMuscles = Object.values(muscles).filter((m) => m.ok).length;
+  return { ok: rankedMuscles >= S.MIN_RANKED_MUSCLES, rankedMuscles, needMuscles: S.MIN_RANKED_MUSCLES, muscles };
 }
 
 /* ------------------------------ préparation ---------------------------- */
-/* Meilleure perf récente de chaque exo du défi vs son objectif -> déblocage. */
-export function readiness(muscle, toTier, idx, ctx = {}) {
+export function readiness(toTier, idx, ctx = {}) {
   const { S, now, bw } = cfgOf(ctx);
   const since = now - S.RECENT_DAYS * DAY;
-  const slots = challengeFor(muscle, toTier, bw, ctx).map((t) => {
-    let best = 0, bestSet = null;
+  const slots = challengeFor(toTier, bw, ctx).map((t) => {
+    let best = 0;
     (idx[t.exKey] || []).forEach((e) => {
       if (e.ts < since || e.ts > now) return;
-      e.sets.forEach((st) => { const r = setReadiness(t, st, bw); if (r > best) { best = r; bestSet = st; } });
+      e.sets.forEach((st) => { const r = setReadiness(t, st, bw); if (r > best) best = r; });
     });
-    return { ...t, readiness: best, ready: best >= S.SLOT_READY, bestSet };
+    return { ...t, readiness: best, ready: best >= S.SLOT_READY };
   });
   const readyCount = slots.filter((s) => s.ready).length;
   const avg = slots.length ? slots.reduce((a, s) => a + Math.min(1, s.readiness), 0) / slots.length : 0;
-  const unlocked = !!bw && slots.length > 0 && readyCount >= Math.min(S.MIN_READY_SLOTS, slots.length) && avg >= S.MIN_AVG_READINESS;
-  return { toTier, slots, readyCount, needReady: Math.min(S.MIN_READY_SLOTS, slots.length), avg, needAvg: S.MIN_AVG_READINESS, unlocked };
+  const needReady = Math.min(S.MIN_READY_SLOTS, slots.length);
+  const unlocked = !!bw && slots.length > 0 && readyCount >= needReady && avg >= S.MIN_AVG_READINESS;
+  return { toTier, slots, readyCount, needReady, avg, needAvg: S.MIN_AVG_READINESS, unlocked };
 }
 
 /* -------------------------- évaluation tentative ----------------------- */
-/* Recalcule depuis l'historique quels exercices de la tentative sont validés. */
+/* Un exercice est réussi s'il est coché par l'utilisateur, ou détecté dans une
+   séance pendant la tentative (sauf s'il a été décoché à la main). */
 export function evaluateAttempt(attempt, idx, ctx = {}) {
   const { S, now } = cfgOf(ctx);
   const end = Math.min(attempt.expiresAt, now);
+  const marks = attempt.marks || {};
   const slots = attempt.slots.map((t) => {
-    let hit = null;
-    for (const e of idx[t.exKey] || []) {
+    let detected = null;
+    if (S.AUTO_DETECT) for (const e of idx[t.exKey] || []) {
       if (e.ts < attempt.startedAt || e.ts > end) continue;
-      const st = e.sets.find((s) => setMeetsTarget(t, s, attempt.bodyweight, S));
-      if (st) { hit = { at: e.ts, sessionId: e.sessionId, set: st }; break; }
+      const st = e.sets.find((s) => setMeetsTarget(t, s, attempt.bodyweight));
+      if (st) { detected = { at: e.ts, sessionId: e.sessionId, set: st }; break; }
     }
-    return { ...t, validated: !!hit, hit };
+    const mark = marks[t.exKey];
+    const success = mark === true || (mark !== false && !!detected);
+    return { ...t, success, detected, manual: mark === true || mark === false };
   });
-  const count = slots.filter((s) => s.validated).length;
-  const complete = count === slots.length && slots.length > 0;
-  const completedAt = complete ? Math.max(...slots.map((s) => s.hit.at)) : null;
-  return { slots, count, total: slots.length, complete, completedAt };
+  const count = slots.filter((s) => s.success).length;
+  return { slots, count, total: slots.length, passMin: Math.min(S.PASS_MIN, slots.length), passed: count >= Math.min(S.PASS_MIN, slots.length) };
 }
 
 /* ------------------------------- état ---------------------------------- */
-const emptyMuscle = () => ({ tierIdx: 0, rankedAt: null, forcedRanked: false, promotions: [], attempt: null, attempts: [] });
-
-export function createRanksState(muscles, now = Date.now()) {
-  return { version: RANKS_VERSION, createdAt: now, migration: null,
-    muscles: Object.fromEntries(muscles.map((m) => [m, emptyMuscle()])) };
+export function createRanksState(now = Date.now()) {
+  return { version: RANKS_VERSION, createdAt: now, migration: null, tierIdx: 0, rankedAt: null, promotions: [], attempt: null, attempts: [] };
 }
 
-/* Migration de l'ancien système (rang calculé sur quelques perfs isolées).
-   legacy = { pecs: { tier: "grandmaitre", sub: 2 }, ... } (ancien rang, pour mémoire).
-   Personne ne garde son ancien rang : tout le monde repart de Bronze et doit
-   remplir la condition minimale puis réussir les défis. */
-export function migrateRanks(oldState, legacy, muscles, ctx = {}) {
+/* Migration : ancien système (score) ou v2 (rangs par muscle) -> rang global v3.
+   legacy = ancien rang pour mémoire, ex. { tier: "grandmaitre", label: "Grand Maître 2" }. */
+export function migrateRanks(oldState, legacy, ctx = {}) {
   const { S, now } = cfgOf(ctx);
   if (oldState?.version >= RANKS_VERSION) return oldState;
-  const st = createRanksState(muscles, now);
-  st.migration = { at: now, mode: S.MIGRATION_MODE, legacy: legacy || {} };
-  if (S.MIGRATION_MODE === "bronze") {
-    Object.keys(legacy || {}).forEach((m) => { if (st.muscles[m]) st.muscles[m].forcedRanked = true; });
+  const st = createRanksState(now);
+  if (oldState?.version === 2) {
+    const ms = Object.values(oldState.muscles || {});
+    st.tierIdx = ms.reduce((m, x) => Math.max(m, x.tierIdx || 0), 0);
+    st.rankedAt = ms.map((x) => x.rankedAt).filter(Boolean).sort((a, b) => a - b)[0] || null;
+    st.migration = oldState.migration || { at: now, mode: S.MIGRATION_MODE, legacy: null };
+    return st;
   }
+  st.migration = { at: now, mode: S.MIGRATION_MODE, legacy: legacy || null, forcedRanked: S.MIGRATION_MODE === "bronze" && !!legacy };
   return st;
 }
 
-function ensureMuscles(state, ctx) {
-  const { C, now } = cfgOf(ctx);
-  if (!state?.muscles) return createRanksState(Object.keys(C), now);
-  const muscles = { ...(state?.muscles || {}) };
-  Object.keys(C).forEach((m) => { if (!muscles[m]) muscles[m] = emptyMuscle(); });
-  return { ...state, muscles };
-}
-
-/* ------------------------------ vue muscle ------------------------------ */
-/* Tout ce dont l'écran a besoin pour un muscle. */
-export function muscleView(state, muscle, idx, ctx = {}) {
+/* ------------------------------- vue ----------------------------------- */
+export function rankView(state, idx, ctx = {}) {
   const { S, T, now, bw } = cfgOf(ctx);
-  const m = state?.muscles?.[muscle] || emptyMuscle();
-  const elig = eligibility(muscle, idx, ctx);
-  const ranked = elig.ok || m.tierIdx > 0 || m.forcedRanked;
-  const top = T.length - 1;
-  const maxed = m.tierIdx >= top;
-  const lastEnd = [...m.attempts].reverse().find((a) => a.result !== "success");
-  const lastPromo = m.promotions[m.promotions.length - 1];
-  const cooldownUntil = Math.max(
-    lastEnd ? lastEnd.endedAt + S.RETRY_COOLDOWN_DAYS * DAY : 0,
-    lastPromo ? lastPromo.at + S.MIN_DAYS_BETWEEN_PROMOTIONS * DAY : 0);
-  const next = ranked && !maxed ? readiness(muscle, m.tierIdx + 1, idx, ctx) : null;
-  const attempt = m.attempt ? { ...m.attempt, ...evaluateAttempt(m.attempt, idx, ctx),
-    daysLeft: Math.max(0, Math.ceil((m.attempt.expiresAt - now) / DAY)) } : null;
+  const s = state?.version >= RANKS_VERSION ? state : createRanksState(now);
+  const elig = eligibility(idx, ctx);
+  const ranked = elig.ok || s.tierIdx > 0 || !!s.migration?.forcedRanked;
+  const maxed = s.tierIdx >= T.length - 1;
+  const lastFail = [...s.attempts].reverse().find((a) => a.result !== "success");
+  const cooldownUntil = lastFail ? lastFail.endedAt + S.RETRY_COOLDOWN_DAYS * DAY : 0;
+  const next = ranked && !maxed ? readiness(s.tierIdx + 1, idx, ctx) : null;
+  const attempt = s.attempt ? { ...s.attempt, ...evaluateAttempt(s.attempt, idx, ctx),
+    daysLeft: Math.max(0, Math.ceil((s.attempt.expiresAt - now) / DAY)) } : null;
   let blocked = null;
   if (!ranked) blocked = "unranked";
   else if (maxed) blocked = "maxed";
@@ -236,134 +222,138 @@ export function muscleView(state, muscle, idx, ctx = {}) {
   else if (now < cooldownUntil) blocked = "cooldown";
   else if (!next?.unlocked) blocked = "not_ready";
   return {
-    muscle, ranked, tierIdx: ranked ? m.tierIdx : null, tier: ranked ? T[m.tierIdx] : null,
-    nextTier: next ? T[m.tierIdx + 1] : null, eligibility: elig, next, attempt,
-    cooldownUntil: now < cooldownUntil ? cooldownUntil : null,
-    canStart: blocked === null, blocked, maxed,
-    history: { promotions: m.promotions, attempts: m.attempts },
-    legacy: state?.migration?.legacy?.[muscle] || null,
+    ranked, tierIdx: ranked ? s.tierIdx : null, tier: ranked ? T[s.tierIdx] : null,
+    nextTier: ranked && !maxed ? T[s.tierIdx + 1] : null, eligibility: elig, next, attempt,
+    cooldownUntil: now < cooldownUntil ? cooldownUntil : null, canStart: blocked === null, blocked, maxed,
+    promotions: s.promotions, attempts: s.attempts, legacy: s.migration?.legacy || null,
   };
 }
 
-/* Score 0..1 compatible avec l'ancien affichage (RankBadge, avatar, classements) :
-   le rang vient UNIQUEMENT des défis ; la partie décimale (paliers 1→3) montre la
-   préparation au prochain défi. 0 = Non classé. */
-export function displayScore(view, ctx = {}) {
-  const { T } = cfgOf(ctx);
-  if (!view.ranked) return 0;
-  const within = view.maxed ? 0.999 : clamp(view.next?.avg || 0, 0.001, 0.999);
-  return (view.tierIdx + within) / T.length;
-}
-
+/* Scores 0..1 pour l'affichage existant (emblèmes, avatar, radar, classements) :
+   - global : rang du défi + préparation au prochain défi (paliers 1→3) ;
+   - muscle : même rang global si le muscle est classé, palier selon la préparation
+     de l'exercice du défi qui travaille ce muscle. 0 = Non classé. */
 export function computeAllViews(state, history, ctx = {}) {
-  const { C } = cfgOf(ctx);
+  const { T, S, EX } = cfgOf(ctx);
   const idx = indexHistory(history);
-  const views = {}, scores = {};
-  Object.keys(C).forEach((m) => { views[m] = muscleView(state, m, idx, ctx); scores[m] = displayScore(views[m], ctx); });
-  return { views, scores, idx };
+  const view = rankView(state, idx, ctx);
+  const n = T.length;
+  const within = (v) => (view.maxed ? 0.999 : clamp(v || 0, 0.001, 0.999));
+  const global = view.ranked ? (view.tierIdx + within(view.next?.avg)) / n : 0;
+  const muscles = {};
+  MUSCLE_KEYS.forEach((m) => {
+    if (!view.ranked || !view.eligibility.muscles[m].ok) { muscles[m] = 0; return; }
+    const rel = (view.next?.slots || []).filter((s) => (EX[s.exKey]?.muscles?.[m] || (s.muscle === m ? 1 : 0)) >= S.MIN_MUSCLE_SHARE);
+    const r = rel.length ? rel.reduce((a, s) => a + Math.min(1, s.readiness), 0) / rel.length : view.next?.avg;
+    muscles[m] = (view.tierIdx + within(r)) / n;
+  });
+  return { view, global, scores: muscles, idx };
 }
 
 /* ------------------------------- actions -------------------------------- */
-export function startChallenge(state, muscle, history, ctx = {}) {
+const norm = (state, ctx) => (state?.version >= RANKS_VERSION ? state : createRanksState(cfgOf(ctx).now));
+
+export function startChallenge(state, history, ctx = {}) {
   const { S, now, bw } = cfgOf(ctx);
-  state = ensureMuscles(state, ctx);
-  const idx = indexHistory(history);
-  const v = muscleView(state, muscle, idx, ctx);
+  state = norm(state, ctx);
+  const v = rankView(state, indexHistory(history), ctx);
   if (!v.canStart) return { state, error: v.blocked };
-  const toTier = v.tierIdx + 1;
-  const attempt = { id: uid(), toTier, startedAt: now, expiresAt: now + S.ATTEMPT_DAYS * DAY,
-    bodyweight: bw, slots: challengeFor(muscle, toTier, bw, ctx), seen: 0 };
-  const m = { ...state.muscles[muscle], attempt };
-  return { state: { ...state, muscles: { ...state.muscles, [muscle]: m } }, error: null, attempt };
+  const toTier = state.tierIdx + 1;
+  const attempt = { id: uid(), toTier, startedAt: now, expiresAt: now + S.ATTEMPT_DAYS * DAY, bodyweight: bw,
+    slots: challengeFor(toTier, bw, ctx), marks: {}, seen: 0 };
+  return { state: { ...state, attempt }, error: null, attempt };
 }
 
-export function abandonChallenge(state, muscle, history, ctx = {}) {
+/* Coche (true), décoche (false) ou remet en automatique (null) un exercice. */
+export function markSlot(state, exKey, value) {
+  if (!state?.attempt) return state;
+  const marks = { ...(state.attempt.marks || {}) };
+  if (value === null || value === undefined) delete marks[exKey]; else marks[exKey] = !!value;
+  return { ...state, attempt: { ...state.attempt, marks } };
+}
+
+function closeAttempt(state, ev, result, at) {
+  const a = state.attempt;
+  const rec = { id: a.id, toTier: a.toTier, startedAt: a.startedAt, endedAt: at, result, succeeded: ev.count, total: ev.total,
+    done: ev.slots.filter((s) => s.success).map((s) => s.exKey) };
+  const base = { ...state, attempt: null, attempts: [...state.attempts, rec].slice(-50) };
+  if (result !== "success") return base;
+  return { ...base, tierIdx: a.toTier, rankedAt: state.rankedAt || at,
+    promotions: [...state.promotions, { tierIdx: a.toTier, at, attemptId: a.id }] };
+}
+
+/* L'utilisateur valide son défi : ≥ PASS_MIN réussis -> rang supérieur, sinon échec. */
+export function finishChallenge(state, history, ctx = {}) {
   const { now } = cfgOf(ctx);
-  const m = state?.muscles?.[muscle]; if (!m?.attempt) return { state };
-  const ev = evaluateAttempt(m.attempt, indexHistory(history), ctx);
-  const rec = { id: m.attempt.id, toTier: m.attempt.toTier, startedAt: m.attempt.startedAt, endedAt: now, result: "abandoned", validated: ev.count };
-  return { state: { ...state, muscles: { ...state.muscles, [muscle]: { ...m, attempt: null, attempts: [...m.attempts, rec].slice(-50) } } } };
+  if (!state?.attempt) return { state, result: null };
+  const ev = evaluateAttempt(state.attempt, indexHistory(history), ctx);
+  const result = ev.passed ? "success" : "failed";
+  return { state: closeAttempt(state, ev, result, now), result, count: ev.count, total: ev.total, tierIdx: ev.passed ? state.attempt.toTier : state.tierIdx };
+}
+
+export function abandonChallenge(state, history, ctx = {}) {
+  const { now } = cfgOf(ctx);
+  if (!state?.attempt) return { state };
+  const ev = evaluateAttempt(state.attempt, indexHistory(history), ctx);
+  return { state: closeAttempt(state, ev, "abandoned", now) };
 }
 
 /* À appeler après chaque séance, au démarrage et après une synchro.
-   Finalise les tentatives (réussite / expiration), date l'entrée en Bronze et
-   renvoie des événements pour l'interface :
-     { type: "ranked",   muscle, tierIdx: 0 }
-     { type: "progress", muscle, count, total, newly: [exKey] }
-     { type: "rankup",   muscle, tierIdx }
-     { type: "failed",   muscle, toTier, count, total } */
+   Événements :
+     { type: "ranked" }                          entrée en Bronze
+     { type: "progress", count, total, newly }   exos détectés dans une séance
+     { type: "rankup", tierIdx } / { type: "failed", count, total }  jugement à l'échéance */
 export function reconcileRanks(state, history, ctx = {}) {
   const { now } = cfgOf(ctx);
-  let s = ensureMuscles(state, ctx);
+  let s = norm(state, ctx);
+  let changed = s !== state;
   const idx = indexHistory(history);
   const events = [];
-  let changed = !state?.muscles || Object.keys(s.muscles).length !== Object.keys(state.muscles).length;
-  const muscles = { ...s.muscles };
-  for (const mk of Object.keys(muscles)) {
-    let m = muscles[mk];
-    if (!m.rankedAt && eligibility(mk, idx, ctx).ok) {
-      m = { ...m, rankedAt: now }; events.push({ type: "ranked", muscle: mk, tierIdx: m.tierIdx }); changed = true;
+  if (!s.rankedAt && eligibility(idx, ctx).ok) { s = { ...s, rankedAt: now }; events.push({ type: "ranked" }); changed = true; }
+  if (s.attempt) {
+    const ev = evaluateAttempt(s.attempt, idx, ctx);
+    const detectedKeys = ev.slots.filter((x) => x.detected && x.success).map((x) => x.exKey);
+    const seen = new Set(s.attempt.seenKeys || []);
+    const newly = detectedKeys.filter((k) => !seen.has(k));
+    if (newly.length) {
+      events.push({ type: "progress", count: ev.count, total: ev.total, newly });
+      s = { ...s, attempt: { ...s.attempt, seenKeys: [...seen, ...newly] } }; changed = true;
     }
-    if (m.attempt) {
-      const ev = evaluateAttempt(m.attempt, idx, ctx);
-      if (ev.count > (m.attempt.seen || 0)) {
-        const prev = new Set((m.attempt.seenKeys || []));
-        const newly = ev.slots.filter((x) => x.validated && !prev.has(x.exKey)).map((x) => x.exKey);
-        events.push({ type: "progress", muscle: mk, count: ev.count, total: ev.total, newly });
-        m = { ...m, attempt: { ...m.attempt, seen: ev.count, seenKeys: ev.slots.filter((x) => x.validated).map((x) => x.exKey) } };
-        changed = true;
-      }
-      if (ev.complete) {
-        const rec = { id: m.attempt.id, toTier: m.attempt.toTier, startedAt: m.attempt.startedAt, endedAt: ev.completedAt, result: "success", validated: ev.count };
-        m = { ...m, tierIdx: m.attempt.toTier, rankedAt: m.rankedAt || ev.completedAt,
-          promotions: [...m.promotions, { tierIdx: m.attempt.toTier, at: ev.completedAt, attemptId: m.attempt.id }],
-          attempt: null, attempts: [...m.attempts, rec].slice(-50) };
-        events.push({ type: "rankup", muscle: mk, tierIdx: m.tierIdx }); changed = true;
-      } else if (now > m.attempt.expiresAt) {
-        const rec = { id: m.attempt.id, toTier: m.attempt.toTier, startedAt: m.attempt.startedAt, endedAt: m.attempt.expiresAt, result: "failed", validated: ev.count };
-        events.push({ type: "failed", muscle: mk, toTier: m.attempt.toTier, count: ev.count, total: ev.total });
-        m = { ...m, attempt: null, attempts: [...m.attempts, rec].slice(-50) }; changed = true;
-      }
+    if (now > s.attempt.expiresAt) {
+      const result = ev.passed ? "success" : "failed";
+      events.push(ev.passed ? { type: "rankup", tierIdx: s.attempt.toTier } : { type: "failed", count: ev.count, total: ev.total });
+      s = closeAttempt(s, ev, result, s.attempt.expiresAt); changed = true;
     }
-    muscles[mk] = m;
   }
-  if (!changed) return { state, events, changed: false };
-  return { state: { ...s, muscles }, events, changed: true };
+  return changed ? { state: s, events, changed: true } : { state, events, changed: false };
 }
 
-/* Date du 1er passage dans chaque rang (tous muscles confondus) + rang max. */
+/* Date du 1er passage dans chaque rang + rang max atteint. */
 export function rankDates(state, ctx = {}) {
   const { T } = cfgOf(ctx);
   const dates = {}; let maxIdx = -1;
-  Object.values(state?.muscles || {}).forEach((m) => {
-    if (m.rankedAt) { if (!dates[T[0].key] || m.rankedAt < dates[T[0].key]) dates[T[0].key] = m.rankedAt; maxIdx = Math.max(maxIdx, 0); }
-    m.promotions.forEach((p) => { const k = T[p.tierIdx]?.key; if (k && (!dates[k] || p.at < dates[k])) dates[k] = p.at; maxIdx = Math.max(maxIdx, p.tierIdx); });
-  });
-  Object.keys(dates).forEach((k) => (dates[k] = new Date(dates[k]).toISOString()));
+  if (state?.version >= RANKS_VERSION) {
+    if (state.rankedAt) { dates[T[0].key] = new Date(state.rankedAt).toISOString(); maxIdx = 0; }
+    state.promotions.forEach((p) => { const k = T[p.tierIdx]?.key; if (k && !dates[k]) dates[k] = new Date(p.at).toISOString(); maxIdx = Math.max(maxIdx, p.tierIdx); });
+  }
   return { dates, maxIdx };
 }
 
 /* ------------------------ fusion (synchro cloud) ------------------------ */
-/* Fusion non destructive de deux appareils : le rang le plus haut l'emporte,
-   les journaux sont réunis, une tentative terminée d'un côté est close. */
 export function mergeRanks(a, b) {
-  if (!a?.muscles) return b || a || null;
-  if (!b?.muscles) return a;
-  const byId = (l) => { const mp = new Map(); l.forEach((x) => x && mp.set(x.id ?? `${x.tierIdx}`, x)); return [...mp.values()]; };
-  const muscles = {};
-  new Set([...Object.keys(a.muscles), ...Object.keys(b.muscles)]).forEach((k) => {
-    const x = a.muscles[k] || emptyMuscle(), y = b.muscles[k] || emptyMuscle();
-    const tierIdx = Math.max(x.tierIdx || 0, y.tierIdx || 0);
-    const attempts = byId([...(x.attempts || []), ...(y.attempts || [])]).sort((p, q) => p.startedAt - q.startedAt).slice(-50);
-    const promoMap = new Map();
-    [...(x.promotions || []), ...(y.promotions || [])].forEach((p) => { const o = promoMap.get(p.tierIdx); if (!o || p.at < o.at) promoMap.set(p.tierIdx, p); });
-    const closed = new Set(attempts.map((t) => t.id));
-    const attempt = [x.attempt, y.attempt].filter((t) => t && !closed.has(t.id) && t.toTier > tierIdx)
-      .sort((p, q) => q.startedAt - p.startedAt)[0] || null;
-    const rankedAt = [x.rankedAt, y.rankedAt].filter(Boolean).sort((p, q) => p - q)[0] || null;
-    muscles[k] = { tierIdx, rankedAt, forcedRanked: !!(x.forcedRanked || y.forcedRanked),
-      promotions: [...promoMap.values()].sort((p, q) => p.tierIdx - q.tierIdx), attempt, attempts };
-  });
-  return { version: Math.max(a.version || 0, b.version || 0), createdAt: Math.min(a.createdAt || Infinity, b.createdAt || Infinity),
-    migration: a.migration || b.migration || null, muscles };
+  const ok = (x) => x?.version >= RANKS_VERSION;
+  if (!ok(a)) return ok(b) ? b : (a || b || null);
+  if (!ok(b)) return a;
+  const attempts = [...new Map([...a.attempts, ...b.attempts].map((x) => [x.id, x])).values()].sort((p, q) => p.startedAt - q.startedAt).slice(-50);
+  const promo = new Map();
+  [...a.promotions, ...b.promotions].forEach((p) => { const o = promo.get(p.tierIdx); if (!o || p.at < o.at) promo.set(p.tierIdx, p); });
+  const tierIdx = Math.max(a.tierIdx || 0, b.tierIdx || 0);
+  const closed = new Set(attempts.map((x) => x.id));
+  const cand = [a.attempt, b.attempt].filter((x) => x && !closed.has(x.id) && x.toTier > tierIdx).sort((p, q) => q.startedAt - p.startedAt);
+  let attempt = cand[0] || null;
+  if (attempt && cand[1]?.id === attempt.id) attempt = { ...attempt, marks: { ...(cand[1].marks || {}), ...(attempt.marks || {}) } };
+  return { version: RANKS_VERSION, createdAt: Math.min(a.createdAt || Infinity, b.createdAt || Infinity),
+    migration: a.migration || b.migration || null, tierIdx,
+    rankedAt: [a.rankedAt, b.rankedAt].filter(Boolean).sort((p, q) => p - q)[0] || null,
+    promotions: [...promo.values()].sort((p, q) => p.tierIdx - q.tierIdx), attempt, attempts };
 }

@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef, useContext, createContext } from "react";
 import { TIERS as RANK_TIERS } from "./ranks/config.js";
-import { challengeFor, formatTarget, computeAllViews, reconcileRanks, startChallenge, abandonChallenge, migrateRanks, mergeRanks, rankDates } from "./ranks/engine.js";
+import { challengeFor, formatTarget, computeAllViews, reconcileRanks, startChallenge, abandonChallenge, finishChallenge, markSlot, migrateRanks, mergeRanks, rankDates } from "./ranks/engine.js";
 import RankChallenges from "./ranks/RankChallenges.jsx";
 import ChallengePage from "./ranks/ChallengePage.jsx";
 
@@ -204,7 +204,7 @@ function mergeBundles(localB, cloudB, cloudNewer) {
 
 /* ----------------------------- TIERS ---------------------------------- */
 /* 8 rangs × 3 sous-niveaux (Bronze → Challenger). Source unique : src/ranks/config.js.
-   Le RANG d'un muscle ne vient plus d'un score mais des défis de passage (src/ranks/engine.js) ;
+   Le rang (global) ne vient plus d'un score mais des défis de passage (src/ranks/engine.js) ;
    les sous-niveaux 1→3 affichent la préparation au prochain défi. */
 const TIERS = RANK_TIERS;
 function scoreToRank(score) {
@@ -874,26 +874,21 @@ function rankTable(ex, bw) {
     return { tier: t, text: `${kg} kg${ex.perHand ? "/main" : ""} × 1`, alt: `ou ${Math.ceil(kg / (1 + 8 / 30) * 2) / 2} kg × 8` };
   });
 }
-/* Barème des défis : pour un muscle et un rang visé, les 10 objectifs à ton poids de corps. */
+/* Barème des défis : pour un rang visé, les 10 objectifs à ton poids de corps. */
 function RankScale({ bw }) {
-  const [mk, setMk] = useState("pecs");
   const [to, setTo] = useState(1);
-  const list = useMemo(() => challengeFor(mk, to, bw, { exercises: EX_BY_KEY, bodyweight: bw }), [mk, to, bw]);
+  const list = useMemo(() => challengeFor(to, bw, { exercises: EX_BY_KEY, bodyweight: bw }), [to, bw]);
   return (
     <section style={S.card}>
       <div style={S.cardTitle}>📏 Barème des défis</div>
-      <div style={{ fontSize: 12.5, opacity: 0.65, marginTop: 2 }}>Les 10 objectifs du défi de passage{bw ? ` à ${bw} kg de poids de corps` : ""}.</div>
-      <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
-        <select value={mk} onChange={(e) => setMk(e.target.value)} style={{ ...S.input, flex: 1 }}>
-          {MUSCLES.map((m) => <option key={m.key} value={m.key}>{m.label}</option>)}
-        </select>
-        <select value={to} onChange={(e) => setTo(Number(e.target.value))} style={{ ...S.input, flex: 1 }}>
-          {TIERS.slice(1).map((t, i) => <option key={t.key} value={i + 1}>{TIERS[i].label} → {t.label}</option>)}
-        </select>
-      </div>
+      <div style={{ fontSize: 12.5, opacity: 0.65, marginTop: 2 }}>Les 10 objectifs de chaque défi{bw ? ` à ${bw} kg de poids de corps` : ""}.</div>
+      <select value={to} onChange={(e) => setTo(Number(e.target.value))} style={{ ...S.input, marginTop: 10 }}>
+        {TIERS.slice(1).map((t, i) => <option key={t.key} value={i + 1}>Défi {t.label} ({TIERS[i].label} → {t.label})</option>)}
+      </select>
       <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 6, marginTop: 10 }}>
         {list.map((t) => (
           <div key={t.exKey} style={{ display: "flex", alignItems: "center", gap: 10, padding: "6px 8px", borderRadius: 10, background: "var(--inner,#10151d)", fontSize: 13 }}>
+            <span style={{ width: 74, flexShrink: 0, fontSize: 11, fontWeight: 800, opacity: 0.55, textTransform: "uppercase" }}>{muscleLabel(t.muscle)}</span>
             <span style={{ flex: 1, minWidth: 0 }}>{t.name}</span>
             <b style={{ textAlign: "right" }}>{formatTarget(t)}</b>
           </div>
@@ -1288,7 +1283,7 @@ function RankDetailModal({ tierIdx, muscleKey, onClose, onNav, unlockedIdx, rank
         {rankCtx?.openChallenge && (
           <button style={{ ...S.btnPrimary, width: "100%", marginTop: 14, padding: 14, fontSize: 15,
                            background: "linear-gradient(135deg, #7c3aed, #a78bfa)", boxShadow: "0 8px 22px -8px #7c3aed" }}
-                  onClick={() => rankCtx.openChallenge(muscleKey)}>
+                  onClick={() => rankCtx.openChallenge()}>
             ⚔️ Défi de rang
           </button>
         )}
@@ -1555,7 +1550,7 @@ function ApexWordmark({ height = 24, style }) {
 function ApexSplashLogo({ size = 160, style }) {
   return (
     <div style={{ width: size, height: size, borderRadius: size * 0.18, background: "#000", display: "flex", alignItems: "center", justifyContent: "center", ...style }}>
-      <img src={LOGO_SPLASH} alt="APEX" draggable={false} style={{ width: "72%", height: "auto", display: "block", filter: "drop-shadow(0 0 10px rgba(139,92,246,.9))" }} />
+      <img src={LOGO_SPLASH} alt="APEX" draggable={false} style={{ width: "72%", height: "auto", display: "block" }} />
     </div>
   );
 }
@@ -1573,17 +1568,13 @@ function SplashScreen({ onDone }) {
       style={{
         position: "fixed", inset: 0, zIndex: 99999, cursor: "pointer",
         display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 10,
-        background: "radial-gradient(420px 360px at 50% 46%, rgba(124,58,237,.38) 0%, rgba(124,58,237,.10) 45%, #000 75%)",
+        background: "#000",
         opacity: leaving ? 0 : 1, transition: "opacity .42s ease",
         fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif", textAlign: "center", padding: 24,
       }}>
       <style>{`
         @keyframes apxLogoIn { 0%{opacity:0;transform:translateY(16px) scale(.8)} 60%{opacity:1} 100%{opacity:1;transform:translateY(0) scale(1)} }
         @keyframes apxFloat { 0%,100%{transform:translateY(0)} 50%{transform:translateY(-7px)} }
-        @keyframes apxPurpleGlow {
-          0%,100% { filter: drop-shadow(0 0 6px #c4b5fd) drop-shadow(0 0 18px #8b5cf6) drop-shadow(0 0 42px #7c3aed) drop-shadow(0 0 80px rgba(124,58,237,.9)); }
-          50%     { filter: drop-shadow(0 0 10px #ddd6fe) drop-shadow(0 0 28px #a78bfa) drop-shadow(0 0 64px #8b5cf6) drop-shadow(0 0 120px #7c3aed); }
-        }
         @keyframes apxGlow { 0%,100%{filter:drop-shadow(0 0 8px rgba(110,150,255,.4))} 50%{filter:drop-shadow(0 0 26px rgba(110,150,255,.85))} }
         @keyframes apxWord { 0%{opacity:0;letter-spacing:16px} 100%{opacity:1;letter-spacing:3px} }
         @keyframes apxBar { 0%{width:0;opacity:0} 100%{width:130px;opacity:1} }
@@ -1591,10 +1582,10 @@ function SplashScreen({ onDone }) {
       `}</style>
       <div style={{ animation: "apxLogoIn .8s cubic-bezier(.2,.85,.25,1) both" }}>
         <img src={LOGO_SPLASH} alt="APEX" draggable={false}
-             style={{ display: "block", width: "min(72vw, 300px)", height: "auto", animation: "apxFloat 3s ease-in-out .8s infinite, apxPurpleGlow 2.4s ease-in-out infinite" }} />
+             style={{ display: "block", width: "min(72vw, 300px)", height: "auto", animation: "apxFloat 3s ease-in-out .8s infinite" }} />
       </div>
-      <div style={{ height: 2, marginTop: 6, borderRadius: 2, background: "linear-gradient(90deg, transparent, #a78bfa, transparent)", boxShadow: "0 0 12px #8b5cf6", animation: "apxBar .8s ease .65s both" }} />
-      <div style={{ fontSize: 15, fontWeight: 600, letterSpacing: 2, textTransform: "uppercase", color: "#c4b5fd", textShadow: "0 0 10px #8b5cf6, 0 0 22px #7c3aed", animation: "apxTag .9s ease .95s both" }}>
+      <div style={{ height: 2, marginTop: 6, borderRadius: 2, background: "linear-gradient(90deg, transparent, #a78bfa, transparent)", animation: "apxBar .8s ease .65s both" }} />
+      <div style={{ fontSize: 15, fontWeight: 600, letterSpacing: 2, textTransform: "uppercase", color: "#a78bfa", animation: "apxTag .9s ease .95s both" }}>
         Deviens ta légende
       </div>
     </div>
@@ -1882,53 +1873,64 @@ function AppMain() {
   };
   const addGym = (name) => { const g = { id: uid(), name: name.trim(), createdAt: Date.now(), lastUsed: Date.now() }; setGyms((p) => [...p, g]); return g; };
 
-  /* ---- Rangs par muscle (défis de passage, voir src/ranks/) ----
-     ranks = état persistant (rang atteint, tentatives). Les vues et les scores
+  /* ---- Rang global par défis (voir src/ranks/) ----
+     ranks = état persistant (rang atteint, défi en cours, tentatives). Les vues et les scores
      d'affichage sont recalculés à partir de l'état + historique + poids de corps. */
   const [ranks, setRanks] = useState(() => store.get(K.ranks, null));
   useEffect(() => { if (ranks) store.set(K.ranks, ranks); }, [ranks]);
   const rankCtxArgs = () => ({ exercises: EX_BY_KEY, bodyweight: bw, now: Date.now() });
-  // Migration unique depuis l'ancien système : on garde l'ancien rang pour mémoire, puis tout le monde
-  // repart de Bronze / Non classé (voir RANK_SETTINGS.MIGRATION_MODE).
+  // Migration unique (ancien système à score, ou v2 par muscle) : l'ancien rang est gardé pour mémoire.
   useEffect(() => {
-    if (ranks?.version >= 2 || !EXERCISES.length) return;
-    const legacy = {};
-    const acc = {}; MUSCLES.forEach((m) => (acc[m.key] = { sum: 0, w: 0 }));
-    EXERCISES.forEach((ex) => { const rec = lifts[ex.key]; if (!rec?.best1RM || !bw) return;
-      const sc = perfToScore(ex, rec.best1RM, bw);
-      Object.entries(ex.muscles).forEach(([mk, w]) => { acc[mk].sum += sc * w; acc[mk].w += w; }); });
-    MUSCLES.forEach((m) => { if (acc[m.key].w > 0) { const r = scoreToRank(acc[m.key].sum / acc[m.key].w);
-      legacy[m.key] = { tier: r.tier.key, label: `${r.tier.label} ${r.sub}` }; } });
-    setRanks(migrateRanks(ranks, legacy, MUSCLES.map((m) => m.key), rankCtxArgs()));
-  }, [ranks, EXERCISES.length]);
-  // Finalise les défis (réussite / expiration) quand l'historique change (séance, suppression, synchro).
-  useEffect(() => {
-    if (!ranks || ranks.version < 2) return;
-    const r = reconcileRanks(ranks, history, rankCtxArgs());
-    if (r.changed) {
-      setRanks(r.state);
-      r.events.filter((e) => e.type === "failed").forEach((e) => flash(`Défi ${muscleLabel(e.muscle)} échoué (${e.count}/${e.total}) — tu pourras le retenter.`));
+    if (ranks?.version >= 3 || !EXERCISES.length) return;
+    let legacy = null;
+    if (!ranks) {
+      const acc = {}; MUSCLES.forEach((m) => (acc[m.key] = { sum: 0, w: 0 }));
+      EXERCISES.forEach((ex) => { const rec = lifts[ex.key]; if (!rec?.best1RM || !bw) return;
+        const sc = perfToScore(ex, rec.best1RM, bw);
+        Object.entries(ex.muscles).forEach(([mk, w]) => { acc[mk].sum += sc * w; acc[mk].w += w; }); });
+      const vals = MUSCLES.map((m) => (acc[m.key].w > 0 ? acc[m.key].sum / acc[m.key].w : 0)).filter((x) => x > 0);
+      if (vals.length) { const r = scoreToRank(vals.reduce((a, b) => a + b, 0) / vals.length); legacy = { tier: r.tier.key, label: `${r.tier.label} ${r.sub}` }; }
     }
+    setRanks(migrateRanks(ranks, legacy, rankCtxArgs()));
+  }, [ranks, EXERCISES.length]);
+  // Juge le défi à son échéance et date l'entrée en Bronze quand l'historique change.
+  useEffect(() => {
+    if (!(ranks?.version >= 3)) return;
+    const r = reconcileRanks(ranks, history, rankCtxArgs());
+    if (!r.changed) return;
+    setRanks(r.state);
+    r.events.forEach((e) => {
+      if (e.type === "failed") flash(`Défi raté (${e.count}/${e.total}) — tu pourras le retenter.`);
+      if (e.type === "rankup") flash(`🏆 Rang ${TIERS[e.tierIdx].label} obtenu !`);
+    });
   }, [history, ranks, bw]);
   const rankData = useMemo(() => computeAllViews(ranks, history, rankCtxArgs()), [ranks, history, bw, EXERCISES.length]);
   const muscleScores = rankData.scores;
-  const onStartChallenge = (mk) => {
-    const r = startChallenge(ranks, mk, history, rankCtxArgs());
+  const overall = rankData.global;
+  const onStartChallenge = () => {
+    const r = startChallenge(ranks, history, rankCtxArgs());
     if (r.error) return flash("Défi indisponible pour l'instant");
-    setRanks(r.state); flash(`Défi ${TIERS[r.attempt.toTier].label} lancé pour ${muscleLabel(mk)} 💪`);
+    setRanks(r.state); flash(`Défi ${TIERS[r.attempt.toTier].label} lancé 💪 Coche les exercices réussis.`);
   };
-  const onAbandonChallenge = (mk) => setRanks(abandonChallenge(ranks, mk, history, rankCtxArgs()).state);
-  // Page « Défi de rang » : { muscle } quand elle est ouverte (muscle null = choisi automatiquement).
-  const [challengePage, setChallengePage] = useState(null);
-  const openChallenge = (mk) => { setRankView(null); setChallengePage({ muscle: mk || null }); };
-  // Séance prête à l'emploi avec les exercices du défi (validation automatique à la fin de la séance).
-  const trainChallenge = (mk, slots, practice = false) => {
-    const v = rankData.views[mk]; if (!slots?.length) return;
-    setChallengePage(null);
-    setPendingStart({ id: `defi-${mk}`, name: `${practice ? "Prépa défi" : "Défi"} ${muscleLabel(mk)} → ${v?.nextTier?.label || ""}`.trim(),
+  const onMarkChallenge = (exKey, value) => setRanks((s) => markSlot(s, exKey, value));
+  const onFinishChallenge = () => {
+    const r = finishChallenge(ranks, history, rankCtxArgs());
+    if (!r.result) return;
+    setRanks(r.state);
+    if (r.result === "success") flash(`🏆 Défi réussi (${r.count}/${r.total}) : tu passes ${TIERS[r.tierIdx].label} !`);
+    else flash(`Défi raté (${r.count}/${r.total}). Tu pourras le retenter bientôt.`);
+  };
+  const onAbandonChallenge = () => setRanks(abandonChallenge(ranks, history, rankCtxArgs()).state);
+  // Page « Défi de rang ».
+  const [challengePage, setChallengePage] = useState(false);
+  const openChallenge = () => { setRankView(null); setChallengePage(true); };
+  // Séance prête à l'emploi avec les exercices du défi (ceux réussis en séance se cochent tout seuls).
+  const trainChallenge = (slots, practice = false) => {
+    if (!slots?.length) return;
+    setChallengePage(false);
+    setPendingStart({ id: "defi-rang", name: `${practice ? "Prépa défi" : "Défi"} ${rankData.view.nextTier?.label || ""}`.trim(),
       exercises: slots.map((t) => ({ key: t.exKey, sets: 3, targetReps: t.reps || 0, rest: 120 })) });
   };
-  const overall = useMemo(() => { const v = Object.values(muscleScores).filter((x) => x > 0); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : 0; }, [muscleScores]);
   // Résumé public (amis / classements / défis) — publié automatiquement si un pseudo public existe.
   const myStats = useMemo(() => buildPublicStats({ history, lifts, bw, levelInfo, overall, muscleScores, exStats }), [history, lifts, bw, levelInfo.level, overall, muscleScores, exStats]);
   useEffect(() => {
@@ -1964,7 +1966,7 @@ function AppMain() {
   const rankCtxValue = useMemo(() => ({
     openRank: (tierIdx, muscleKey) => setRankView({ tierIdx, muscleKey: muscleKey || null }),
     unlockedIdx, rankDates: rankHist.dates,
-    rankViews: rankData.views, rankScores: rankData.scores, onStartChallenge, onAbandonChallenge, openChallenge,
+    rankView: rankData.view, rankGlobal: rankData.global, openChallenge,
   }), [unlockedIdx, rankHist, rankData, ranks, history, bw]);
   const loggedCount = Object.values(lifts).filter((l) => l?.best1RM).length;
 
@@ -2077,15 +2079,12 @@ function AppMain() {
     setLifetimePeak((p) => Math.max(p, Math.round(afterTotalXp)));
     const afterLevel = levelFromLifetime(afterTotalXp).level;
     // Montées de rang : uniquement via les défis (la séance peut valider des exercices d'un défi en cours).
-    const rr = ranks?.version >= 2 ? reconcileRanks(ranks, newHistory, rankCtxArgs()) : { events: [], changed: false };
+    const rr = ranks?.version >= 3 ? reconcileRanks(ranks, newHistory, rankCtxArgs()) : { events: [], changed: false };
     if (rr.changed) setRanks(rr.state);
     const rankUps = rr.events.filter((e) => e.type === "rankup")
-      .map((e) => ({ muscle: muscleLabel(e.muscle), tier: TIERS[e.tierIdx], tierIdx: e.tierIdx }));
-    rr.events.filter((e) => e.type === "progress").forEach((e) => flash(`Défi ${muscleLabel(e.muscle)} : ${e.count}/${e.total} exercices validés`));
-    const afterScores = computeAllViews(rr.changed ? rr.state : ranks, newHistory, rankCtxArgs()).scores;
-
-    const afterVals = Object.values(afterScores).filter((x) => x > 0);
-    const afterOverall = afterVals.length ? afterVals.reduce((a, b) => a + b, 0) / afterVals.length : 0;
+      .map((e) => ({ muscle: "Rang global", tier: TIERS[e.tierIdx], tierIdx: e.tierIdx }));
+    rr.events.filter((e) => e.type === "progress").forEach((e) => flash(`Défi de rang : ${e.count}/${e.total} exercices réussis`));
+    const afterOverall = computeAllViews(rr.changed ? rr.state : ranks, newHistory, rankCtxArgs()).global;
     const exos = session.exercises.map((se) => {
       const ex = EX_BY_KEY[se.key]; if (!ex) return null;
       const sessBest = bestPerfOf(ex, se.sets, bw);
@@ -2265,8 +2264,9 @@ function AppMain() {
           muscleScores={muscleScores} overall={overall} lifts={lifts} bw={bw} profile={profile} flash={flash} />
       )}
       {challengePage && (
-        <ChallengePage views={rankData.views} scores={rankData.scores} muscles={MUSCLES} initialMuscle={challengePage.muscle}
-          RankBadge={RankBadge} onBack={() => setChallengePage(null)} onStart={onStartChallenge} onAbandon={onAbandonChallenge} onTrain={trainChallenge} />
+        <ChallengePage view={rankData.view} global={rankData.global} RankBadge={RankBadge}
+          onBack={() => setChallengePage(false)} onStart={onStartChallenge} onMark={onMarkChallenge}
+          onFinish={onFinishChallenge} onAbandon={onAbandonChallenge} onTrain={trainChallenge} />
       )}
       {celebration && <Celebration data={celebration} onClose={() => { setCelebration(null); goTo("journal", "historique"); }} />}
       <footer style={S.footer}>Données sur ton appareil. Pense à exporter une sauvegarde (Profil › Réglages).</footer>
@@ -5052,9 +5052,9 @@ function RanksTab({ muscleScores, bw }) {
           })}
         </div>
       </section>
-      {ctx?.rankViews && (
-        <RankChallenges views={ctx.rankViews} scores={ctx.rankScores} muscles={MUSCLES} RankBadge={RankBadge}
-          onStart={ctx.onStartChallenge} onAbandon={ctx.onAbandonChallenge} onOpen={ctx.openChallenge} cardStyle={S.card} titleStyle={S.cardTitle} />
+      {ctx?.rankView && (
+        <RankChallenges view={ctx.rankView} global={ctx.rankGlobal} RankBadge={RankBadge} onOpen={ctx.openChallenge}
+          cardStyle={S.card} titleStyle={S.cardTitle} />
       )}
     </div>
   );
