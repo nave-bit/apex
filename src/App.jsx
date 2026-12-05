@@ -1899,7 +1899,7 @@ const NUTRITION_PLANS = {
    -> à REF kg rien ne change ; un 60 kg doit soulever un peu plus que 60/75 de la barre
       d'un 75 kg, un 110 kg nettement moins que 110/75. */
 const RANK_REF_BW = 75;        // poids de calibrage des eliteRatio (kg)
-const RANK_BW_EXP = 0.67;      // 1 = ancien système linéaire, 0.67 = allométrique (Wilks/DOTS)
+const RANK_BW_EXP = 0.3;       // 1 = ancien système linéaire ; plus c'est bas, plus les lourds sont avantagés
 function effBw(bw) {
   const b = Math.max(35, Math.min(200, Number(bw) || 0));
   return RANK_REF_BW * Math.pow(b / RANK_REF_BW, RANK_BW_EXP);
