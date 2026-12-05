@@ -1799,6 +1799,46 @@ function applyTheme(key) {
 
 // Lit un fichier image et renvoie un data URL compressé (pour le fond d'écran perso).
 // On réduit la taille et la qualité pour ne pas saturer le stockage / la synchro.
+/* Photo de profil : recadrage carré centré, 256 px, JPEG (~20-40 Ko). */
+function readAvatarSquare(file, size = 256, quality = 0.82) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new window.Image();
+      img.onload = () => {
+        try {
+          const side = Math.min(img.width, img.height);
+          const sx = (img.width - side) / 2, sy = (img.height - side) / 2;
+          const canvas = document.createElement("canvas");
+          canvas.width = size; canvas.height = size;
+          const g = canvas.getContext("2d");
+          g.imageSmoothingQuality = "high";
+          g.drawImage(img, sx, sy, side, side, 0, 0, size, size);
+          resolve(canvas.toDataURL("image/jpeg", quality));
+        } catch (e) { reject(e); }
+      };
+      img.onerror = reject;
+      img.src = reader.result;
+    };
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+}
+/* Pastille ronde : photo de profil, ou initiale du pseudo si aucune photo. */
+function ProfilePic({ profile, size = 40, onClick, title, ring }) {
+  const src = safeDataImg(profile?.avatar);
+  const letter = (profile?.pseudo || "A").trim().charAt(0).toUpperCase() || "A";
+  return (
+    <div onClick={onClick} title={title} role={onClick ? "button" : undefined}
+         style={{ width: size, height: size, borderRadius: "50%", overflow: "hidden", flexShrink: 0,
+                  cursor: onClick ? "pointer" : "default", background: "linear-gradient(135deg,#2a3242,#161b24)",
+                  border: `2px solid ${ring || "rgba(255,255,255,.14)"}`, boxSizing: "border-box",
+                  display: "flex", alignItems: "center", justifyContent: "center",
+                  fontWeight: 900, fontSize: size * 0.42, color: "#cfd6e2", lineHeight: 1, userSelect: "none" }}>
+      {src ? <img src={src} alt="Photo de profil" draggable={false} style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} /> : letter}
+    </div>
+  );
+}
 function readImageCompressed(file, maxSize = 1280, quality = 0.72) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -3202,7 +3242,7 @@ export default function App() {
   const importBackup = (raw) => {
     const data = sanitizeJson(raw);
     if (!isPlainObj(data)) { flash("Fichier invalide"); return; }
-    if (isPlainObj(data.profile)) { const p = { ...data.profile }; if (p.customBg != null && !safeDataImg(p.customBg)) p.customBg = null; setProfile(p); setOnboarded(true); }
+    if (isPlainObj(data.profile)) { const p = { ...data.profile }; if (p.customBg != null && !safeDataImg(p.customBg)) p.customBg = null; if (p.avatar != null && !safeDataImg(p.avatar)) p.avatar = null; setProfile(p); setOnboarded(true); }
     if (isPlainObj(data.best_lifts)) setLifts(data.best_lifts);
     if (isPlainObj(data.prs)) setPrs(data.prs);
     if (Array.isArray(data.routines)) setRoutines(data.routines.filter(isPlainObj).map((r) => ({ ...r, ytId: safeYtId(r.ytId) || undefined, exercises: Array.isArray(r.exercises) ? r.exercises.filter(isPlainObj) : [] })));
@@ -3288,9 +3328,17 @@ export default function App() {
           </div>
         </div>
         {/* droite : marque + pseudo */}
-        <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", flexShrink: 0, marginLeft: 12 }}>
-          <div style={S.logo}><span style={{ color: "#e0245e" }}>A</span>PEX</div>
-          <span style={{ ...S.tagline, opacity: 0.5 }}>{profile.pseudo || "athlète"}</span>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0, marginLeft: 12 }}>
+          <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end" }}>
+            <button type="button" aria-label="Retour à l'accueil" title="Accueil"
+                    onClick={() => { setExoDetail(null); setLiveOpen(false); setTab("accueil"); try { window.scrollTo({ top: 0, behavior: "smooth" }); } catch {} }}
+                    style={{ ...S.logo, background: "none", border: "none", padding: 0, margin: 0, color: "inherit", cursor: "pointer", fontFamily: "inherit", lineHeight: 1.15 }}>
+              <span style={{ color: "#e0245e" }}>A</span>PEX
+            </button>
+            <span style={{ ...S.tagline, opacity: 0.5 }}>{profile.pseudo || "athlète"}</span>
+          </div>
+          <ProfilePic profile={profile} size={36} title="Mon profil"
+                      onClick={() => { setExoDetail(null); goTo("profil"); try { window.scrollTo({ top: 0 }); } catch {} }} />
         </div>
       </header>
 
@@ -5856,14 +5904,41 @@ function Journal({ sub, setSub, history, cardio, bw, profile, lifts, prs, gyms, 
 /* ------------------------------ PROFIL ------------------------------- */
 function ProfilHub({ sub, setSub, profile, setProfile, muscleScores, bw, overall, levelInfo, history, prs, lifts, dataTabProps, onResetOnboarding, account, setAccount, flash }) {
   const rk = rankProgress(overall);
+  const picRef = React.useRef(null);
+  const [picBusy, setPicBusy] = useState(false);
+  const pickPic = async (e) => {
+    const file = e.target.files?.[0]; e.target.value = "";
+    if (!file) return;
+    setPicBusy(true);
+    try {
+      const dataUrl = await readAvatarSquare(file);
+      if (!safeDataImg(dataUrl)) flash && flash("Format d'image non pris en charge");
+      else { setProfile((pr) => ({ ...pr, avatar: dataUrl })); flash && flash("Photo de profil mise à jour ✓"); }
+    } catch { flash && flash("Impossible de charger cette image"); }
+    setPicBusy(false);
+  };
   return (
     <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 14 }}>
       <section style={{ ...S.card, display: "flex", alignItems: "center", gap: 12, padding: 14 }}>
-        <RankBadge score={overall} size={48} />
+        <input ref={picRef} type="file" accept="image/*" onChange={pickPic} style={{ display: "none" }} />
+        <div style={{ position: "relative", flexShrink: 0 }}>
+          <ProfilePic profile={profile} size={64} ring={overall > 0 ? rk.tier.glow : undefined}
+                      title={profile.avatar ? "Changer la photo" : "Ajouter une photo"} onClick={() => !picBusy && picRef.current?.click()} />
+          <div style={{ position: "absolute", right: -2, bottom: -2, width: 22, height: 22, borderRadius: "50%", background: "#e0245e",
+                        display: "flex", alignItems: "center", justifyContent: "center", fontSize: 11, color: "#fff",
+                        border: "2px solid var(--card,#151a22)", pointerEvents: "none" }}>{picBusy ? "…" : "✎"}</div>
+        </div>
         <div style={{ flex: 1, minWidth: 0 }}>
           <div style={{ fontWeight: 800, fontSize: 17 }}>{profile.pseudo || "Athlète"}</div>
           <div style={{ fontSize: 12, opacity: 0.6 }}>{rk.label} · Niveau {levelInfo.level}{profile.height ? ` · ${profile.height} cm` : ""}{bw ? ` · ${bw} kg` : ""}</div>
+          {profile.avatar && (
+            <button type="button" onClick={() => setProfile((pr) => ({ ...pr, avatar: null }))}
+                    style={{ background: "none", border: "none", padding: 0, marginTop: 4, color: "#ff6b6b", fontSize: 11.5, fontWeight: 600, cursor: "pointer" }}>
+              Retirer la photo
+            </button>
+          )}
         </div>
+        <RankBadge score={overall} size={48} />
       </section>
       <Seg items={[["rangs", "Rangs"], ["badges", "Badges"], ["mesures", "Mesures"], ["nutrition", "Nutrition"], ["parametres", "Réglages"]]} value={sub} onChange={setSub} />
       {sub === "rangs" && <>
