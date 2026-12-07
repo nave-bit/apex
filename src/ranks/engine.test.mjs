@@ -1,5 +1,5 @@
-/* Tests du moteur de rangs : `npm test` */
-import test from "node:test";
+/* Tests du moteur de rangs : `npm test` (Vitest) */
+import { test } from "vitest";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { sessionCounts, eligibility, globalRank, globalScore, createRanksState, migrateRanks, recordRank, mergeRanks } from "./engine.js";

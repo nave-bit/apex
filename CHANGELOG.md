@@ -1,0 +1,43 @@
+# Historique des versions
+
+Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Les versions suivent
+[SemVer](https://semver.org/lang/fr/) : MAJEUR.MINEUR.CORRECTIF.
+
+## [1.1.0] — 2026-12-07
+
+Aucun changement visible pour l'utilisateur : réorganisation du code, outils et sécurité.
+
+### Ajouté
+- `README.md` complet : installation, variables, base de données, déploiement, organisation du code.
+- `.env.example` (variables `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY`).
+- `supabase/core.sql` : tables `apex_data`, `profiles`, `friendships`, `challenges`,
+  `challenge_members`, avec leurs règles RLS, leurs contraintes et les fonctions `search_profiles`,
+  `friends_overview` et `challenge_people`.
+- `supabase/tests/rls.test.sql` : 42 vérifications de sécurité exécutées sur une base jetable.
+- CI GitHub Actions (lint, tests, build, audit, tests SQL) et mises à jour Dependabot.
+- ESLint, Prettier, Vitest ; 29 nouveaux tests (sécurité des imports, CSV Hevy, export CSV,
+  niveaux et rangs, XP, nettoyage des stats publiques).
+- `ErrorBoundary` : message avec bouton « Recharger » au lieu d'un écran blanc en cas de plantage,
+  y compris après une mise à jour.
+- `public/_headers` : en-têtes de sécurité pour Netlify / Cloudflare Pages.
+- Libellés `aria-label` sur les boutons qui n'affichent qu'une icône (×, ‹, ›, +, −…).
+- `LICENSE`, `CHANGELOG.md`, `.nvmrc`.
+
+### Modifié
+- `src/App.jsx` (6 763 lignes) découpé en une quarantaine de fichiers (`components/`, `data/`,
+  `lib/`, `screens/`, `social/`, `theme/`…). Le découpage a été vérifié automatiquement :
+  le texte et les captures d'écran sont identiques avant et après, sur 12 écrans, en ligne et hors-ligne.
+- Emblèmes de rang : extraits du code (base64) vers 27 fichiers `.webp`.
+- Chargement à la demande des écrans Onboarding, Éditeur de séance, Amis et Célébration.
+  Bundle principal : 1 267 Ko → 434 Ko (731 Ko → 135 Ko compressé).
+- Service worker (`apex-v8`) : met en cache les écrans chargés à la demande et les emblèmes grâce à
+  `asset-manifest.json`, généré au build, et ne les supprime plus par erreur.
+- `SECURITY.md` mis à jour.
+- Tests du moteur de rangs migrés de `node:test` vers Vitest.
+
+### Supprimé
+- Code mort : anciens écrans `Overview` et `Muscles`, fonctions `hexPoints`, `starPoints`,
+  `levelFromXP`, `ytSearchEmbed` et quelques variables jamais utilisées.
+
+## [1.0.0]
+- Version initiale.

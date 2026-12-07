@@ -27,11 +27,28 @@ function buildCsp(supabaseUrl) {
   ].join("; ");
 }
 
+// Liste des fichiers produits par le build, lue par le service worker (public/sw.js) :
+// - "precache" : téléchargés dès l'installation pour que l'appli marche hors-ligne
+//   (y compris les écrans chargés à la demande et les emblèmes de rang) ;
+// - "all" : tous les fichiers valides de cette version (les autres sont supprimés du cache).
+function assetManifest() {
+  return {
+    name: "apex-asset-manifest",
+    apply: "build",
+    generateBundle(_options, bundle) {
+      const all = Object.keys(bundle).filter((f) => f.startsWith("assets/")).map((f) => "/" + f).sort();
+      const precache = all.filter((f) => /\.(js|css|webp|png|svg)$/.test(f) || /inter-latin-\d+-normal.*\.woff2$/.test(f));
+      this.emitFile({ type: "asset", fileName: "asset-manifest.json", source: JSON.stringify({ precache, all }) });
+    },
+  };
+}
+
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), "");
   return {
     plugins: [
       react(),
+      assetManifest(),
       {
         // La CSP n'est ajoutée qu'au build : en dev, Vite injecte des scripts inline.
         name: "apex-csp",

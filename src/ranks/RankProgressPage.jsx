@@ -5,7 +5,6 @@
    on en est, les exercices déjà au niveau et les plus proches d'y arriver.
    Aucune règle ici : tout vient de globalRank() (engine.js).
    ========================================================================= */
-import React from "react";
 
 const GREEN = "#22c55e", ACCENT = "#7c3aed";
 const MUSCLE_LABEL = { pecs: "Pectoraux", dos: "Dos", epaules: "Épaules", biceps: "Biceps", triceps: "Triceps",

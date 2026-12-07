@@ -3,11 +3,23 @@
       - Page : réseau d'abord (toujours la dernière version quand il y a du réseau),
         copie en cache en secours.
       - Fichiers de l'appli (/assets/…, nommés avec un hash) : cache d'abord.
+        La liste complète vient de /asset-manifest.json (généré par vite.config.js) : elle
+        inclut les écrans chargés à la demande et les emblèmes, absents du HTML.
       - Supabase (synchro) et YouTube : jamais mis en cache.
    2) Notifications de fin de repos. */
-const CACHE = "apex-v7";
+const CACHE = "apex-v8";
 const CORE = ["/", "/manifest.json", "/exercices.json", "/favicon-32.png", "/apple-touch-icon.png", "/icon-192.png", "/icon-512.png", "/icon-maskable-512.png", "/logo-splash.webp", "/logo-wordmark.webp"];
 const assetsIn = (html) => [...new Set((html.match(/\/assets\/[^"'\s)]+/g) || []))];
+// Manifeste des fichiers du build ({ precache, all }) ; null si indisponible (hors-ligne, dev).
+async function readManifest() {
+  try {
+    const res = await fetch("/asset-manifest.json", { cache: "no-store" });
+    if (!res.ok) return null;
+    const m = await res.json();
+    const list = (v) => (Array.isArray(v) ? v.filter((u) => typeof u === "string" && u.startsWith("/assets/")) : []);
+    return { precache: list(m.precache), all: list(m.all) };
+  } catch { return null; }
+}
 
 // Met en cache la page + tous les fichiers qu'elle référence.
 async function cacheApp() {
@@ -15,12 +27,16 @@ async function cacheApp() {
   await Promise.all(CORE.map((u) => cache.add(new Request(u, { cache: "reload" })).catch(() => {})));
   try {
     const html = await (await fetch("/", { cache: "reload" })).text();
-    await Promise.all(assetsIn(html).map((u) => cache.add(u).catch(() => {})));
+    const m = await readManifest();
+    const urls = [...new Set([...assetsIn(html), ...(m ? m.precache : [])])];
+    await Promise.all(urls.map((u) => cache.add(u).catch(() => {})));
   } catch {}
 }
 // Supprime les anciens fichiers /assets/ qui ne sont plus utilisés par la version actuelle.
-async function pruneAssets(html) {
-  const keep = new Set(assetsIn(html).map((u) => new URL(u, self.location.origin).href));
+// Sans manifeste, on ne supprime rien (sinon on effacerait les écrans chargés à la demande).
+async function pruneAssets(html, manifest) {
+  if (!manifest || !manifest.all.length) return;
+  const keep = new Set([...assetsIn(html), ...manifest.all].map((u) => new URL(u, self.location.origin).href));
   const cache = await caches.open(CACHE);
   for (const req of await cache.keys()) {
     if (new URL(req.url).pathname.startsWith("/assets/") && !keep.has(req.url)) await cache.delete(req);
@@ -53,8 +69,10 @@ self.addEventListener("fetch", (e) => {
             const cache = await caches.open(CACHE);
             await cache.put("/", copy.clone());
             const html = await copy.text();
-            await Promise.all(assetsIn(html).map((u) => cache.match(u, MATCH).then((hit) => hit || cache.add(u).catch(() => {}))));
-            await pruneAssets(html);
+            const m = await readManifest();
+            const urls = [...new Set([...assetsIn(html), ...(m ? m.precache : [])])];
+            await Promise.all(urls.map((u) => cache.match(u, MATCH).then((hit) => hit || cache.add(u).catch(() => {}))));
+            await pruneAssets(html, m);
           })());
         }
         return res;
