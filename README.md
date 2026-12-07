@@ -4,7 +4,8 @@ APEX est une application web installable (PWA) de suivi de musculation. Elle mes
 exercice par exercice et muscle par muscle, et te classe de **Bronze** à **Challenger**.
 
 - **Séances** : création de séances, séances préconstruites, import depuis une vidéo YouTube,
-  saisie en direct avec minuteur de repos et notifications, progression automatique des charges.
+  saisie en direct avec minuteur de repos et notifications, séries d'échauffement et dégressives,
+  progression automatique des charges.
 - **Rangs** : un niveau par exercice (selon ton record et ton poids de corps), un rang par muscle
   et un rang global. Voir [docs/RANGS.md](docs/RANGS.md).
 - **Progression** : XP et niveau, statistiques, calendrier, mensurations, objectifs, bilans,

@@ -4,6 +4,7 @@ import { EX_BY_KEY, matchExercise } from "../data/exercises.jsx";
 import { isPD, setPerf, uid } from "../lib/helpers.jsx";
 import { MAX_IMPORT_BYTES, csvCell, isPlainObj, sanitizeJson } from "../lib/security.js";
 import { S } from "../styles.js";
+import { isDrop, isWarmup } from "../lib/setTypes.js";
 
 export function DataTab({ profile, routines, lifts, prs, history, cardio, xp, onImportBackup, onImportHevy, onImportRoutine, flash }) {
   const fileBackup = useRef(); const fileHevy = useRef(); const fileRoutine = useRef();
@@ -11,9 +12,9 @@ export function DataTab({ profile, routines, lifts, prs, history, cardio, xp, on
 
   const exportBackup = () => download("apex-sauvegarde.json", JSON.stringify({ schema: "apex.v3", exported_at: new Date().toISOString(), profile, routines, best_lifts: lifts, prs, sessions: history, cardio, xp }, null, 2), "application/json");
   const exportCSV = () => {
-    const rows = [["session_id", "date", "seance", "exercice", "muscle", "serie", "poids_kg", "reps", "secondes", "e1rm_kg", "poids_du_corps", "salle"]];
+    const rows = [["session_id", "date", "seance", "exercice", "muscle", "serie", "type_serie", "poids_kg", "reps", "secondes", "e1rm_kg", "poids_du_corps", "salle"]];
     history.forEach((s) => s.exercises.forEach((ex) => { const meta = EX_BY_KEY[ex.key];
-      ex.sets.forEach((set, i) => rows.push([s.id, s.date, s.name || "", meta?.name || ex.key, meta?.primary || "", i + 1, set.weight || "", set.reps || "", set.secs || "", meta?.isTime ? "" : Math.round(setPerf(meta, set, Number(profile?.bodyweight) || 0)) || "", isPD(meta, set) ? "PD" : "", s.gymName || ""])); }));
+      ex.sets.forEach((set, i) => rows.push([s.id, s.date, s.name || "", meta?.name || ex.key, meta?.primary || "", i + 1, isWarmup(set) ? "echauffement" : isDrop(set) ? "degressive" : "normale", set.weight || "", set.reps || "", set.secs || "", meta?.isTime ? "" : Math.round(setPerf(meta, set, Number(profile?.bodyweight) || 0)) || "", isPD(meta, set) ? "PD" : "", s.gymName || ""])); }));
     download("apex-sessions.csv", rows.map((r) => r.map(csvCell).join(",")).join("\n"), "text/csv");
   };
   const readFile = (input, cb) => { const f = input.current?.files?.[0]; if (input.current) input.current.value = ""; if (!f) return;
@@ -90,7 +91,7 @@ export function parseHevy(text) {
   const rows = parseCSV(text); if (!rows.length) return { sessions: [], unmatched: [] };
   const header = rows[0].map((h) => h.toLowerCase().trim());
   const col = (name) => header.indexOf(name);
-  const ci = { title: col("title"), start: col("start_time"), ex: col("exercise_title"), setIdx: col("set_index"), wlbs: col("weight_lbs"), wkg: col("weight_kg"), reps: col("reps"), dur: col("duration_seconds") };
+  const ci = { title: col("title"), start: col("start_time"), ex: col("exercise_title"), setIdx: col("set_index"), wlbs: col("weight_lbs"), wkg: col("weight_kg"), reps: col("reps"), dur: col("duration_seconds"), stype: col("set_type") };
   const byWorkout = {}; const unmatched = new Set();
   for (let i = 1; i < rows.length; i++) {
     const r = rows[i]; if (!r[ci.ex]) continue;
@@ -105,7 +106,10 @@ export function parseHevy(text) {
     if (!byWorkout[wkKey]) byWorkout[wkKey] = { name: r[ci.title] || "Séance Hevy", date: r[ci.start], exercises: {} };
     if (!byWorkout[wkKey].exercises[exKey]) byWorkout[wkKey].exercises[exKey] = [];
     const ex = EX_BY_KEY[exKey];
-    byWorkout[wkKey].exercises[exKey].push(ex.isTime ? { secs: String(secs) } : { weight: String(weight), reps: String(reps) });
+    // Type de série Hevy : warmup → échauffement, dropset → dégressive (normal / failure → normale)
+    const ht = ci.stype >= 0 ? String(r[ci.stype] || "").toLowerCase().trim() : "";
+    const type = ht === "warmup" ? { type: "warmup" } : ht === "dropset" ? { type: "drop" } : {};
+    byWorkout[wkKey].exercises[exKey].push(ex.isTime ? { secs: String(secs), ...type } : { weight: String(weight), reps: String(reps), ...type });
   }
   const sessions = Object.values(byWorkout).map((w) => ({
     id: uid(), source: "hevy", name: w.name,

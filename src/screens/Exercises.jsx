@@ -10,6 +10,7 @@ import { RankBadge } from "../ranks/RankBadge.jsx";
 import { GoalCard, GoalEditor } from "./Home.jsx";
 import { ExoByMuscle, ExoForm, PRInput } from "./Ranks.jsx";
 import { S } from "../styles.js";
+import { setLabel } from "../lib/setTypes.js";
 
 /* --------------------------- EXERCICES (hub) ------------------------- */
 /* ------------------------------ SUGGESTION ------------------------------ */
@@ -196,7 +197,7 @@ export function ExoDetail({ exKey, history, lifts, prs, bw, exStats, anomalies, 
                   </div>
                   {open && (
                     <div style={{ marginTop: 8 }} onClick={(e) => e.stopPropagation()}>
-                      <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>{p.sets.map((x, i) => <span key={i} style={S.prChip}>{i + 1}. {fmtSet(ex, x)}</span>)}</div>
+                      <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>{p.sets.map((x, i) => <span key={i} style={S.prChip}>{setLabel(p.sets, i)}. {fmtSet(ex, x)}</span>)}</div>
                       <button style={{ ...S.btnPrimary, width: "100%", marginTop: 10 }} onClick={() => go(p.id)}>✏️ Modifier cette séance</button>
                     </div>
                   )}

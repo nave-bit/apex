@@ -7,6 +7,7 @@ import { bestPerfOf } from "../lib/helpers.jsx";
 import { store } from "../lib/storage.js";
 import { fmtDur } from "../lib/training.jsx";
 import { S } from "../styles.js";
+import { isWarmup } from "../lib/setTypes.js";
 
 /* ----------------------------- STATS --------------------------------- */
 const PERIODS = [
@@ -66,7 +67,7 @@ export function StatsTab({ history, cardio, bw }) {
     if (exKey === "__volume__") {
       // volume total par séance
       return inRange.map((s) => {
-        let v = 0; s.exercises?.forEach((e) => e.sets.forEach((st) => { v += (Number(st.weight) || 0) * (Number(st.reps) || 0); }));
+        let v = 0; s.exercises?.forEach((e) => e.sets.forEach((st) => { if (!isWarmup(st)) v += (Number(st.weight) || 0) * (Number(st.reps) || 0); }));
         return { date: s.date, value: v };
       }).filter((p) => p.value > 0).sort((a, b) => +new Date(a.date) - +new Date(b.date));
     }

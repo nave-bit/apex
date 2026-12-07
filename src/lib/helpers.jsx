@@ -4,6 +4,7 @@ import { EXERCISES, EX_BY_KEY, exEliteRatio } from "../data/exercises.jsx";
 import { TIERS, scoreToRank } from "../data/tiers.js";
 import { RankBadge } from "../ranks/RankBadge.jsx";
 import { S } from "../styles.js";
+import { isWarmup } from "./setTypes.js";
 
 /* --------------------------- HELPERS ---------------------------------- */
 /* CORRECTION POIDS DE CORPS
@@ -73,7 +74,7 @@ export const isPD = (ex, set) => !!(ex?.bw || set?.pd);
    - exo bw natif : on renvoie la part "lest" du 1RM (convention de perfToScore qui rajoute bw).
    - exo signalé PD : charge = poids du corps + lest. */
 export function setPerf(ex, set, bw) {
-  if (!ex || !set) return 0;
+  if (!ex || !set || isWarmup(set)) return 0; // l'échauffement ne compte pas dans les performances
   if (ex.isTime) return Number(set.secs) || 0;
   const r = Number(set.reps); if (!r) return 0;
   const w = Number(set.weight) || 0;
@@ -85,7 +86,8 @@ export function setPerf(ex, set, bw) {
   }
   return w ? estimate1RM(w, r) : 0;
 }
-export const setValid = (ex, set) => !!(ex?.isTime ? Number(set?.secs) : (Number(set?.reps) && (Number(set?.weight) || isPD(ex, set))));
+// Série « de travail » remplie. Les échauffements sont exclus de toutes les performances (records, XP, volume…).
+export const setValid = (ex, set) => !isWarmup(set) && !!(ex?.isTime ? Number(set?.secs) : (Number(set?.reps) && (Number(set?.weight) || isPD(ex, set))));
 export const fmtLoad = (ex, set) => isPD(ex, set) ? (Number(set?.weight) ? `PD+${set.weight}kg` : "PD") : `${set?.weight || "—"}kg`;
 export const fmtSet = (ex, set) => ex?.isTime ? `${set.secs}s` : `${fmtLoad(ex, set)} × ${set.reps || "—"}`;
 export const bestPerfOf = (ex, sets, bw) => (sets || []).reduce((b, s) => Math.max(b, setPerf(ex, s, bw)), 0);

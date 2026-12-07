@@ -130,6 +130,9 @@ export const S = {
   // --- mobile : séance en cours ---
   logCard: { background: "var(--card,#141921)", border: "1px solid var(--card-border,#1f2530)", borderRadius: 18, padding: 14, boxShadow: "var(--shadow,none)" },
   setGrid: { display: "grid", gridTemplateColumns: "34px minmax(0,1fr) minmax(0,1fr) 44px 30px", gap: 6, alignItems: "center" },
+  setTypeBtn: { display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", lineHeight: 1.05, width: "100%", minHeight: 38,
+    padding: "3px 0", background: "transparent", border: "1px solid transparent", borderRadius: 9, color: "inherit", font: "inherit", cursor: "pointer" },
+  setTypeHint: { marginTop: 8, fontSize: 11.5, lineHeight: 1.45, opacity: 0.7, padding: "7px 10px", borderRadius: 9, background: "rgba(127,127,127,.08)" },
   iconBtn: { width: 40, height: 40, borderRadius: 12, border: "1px solid var(--border,#2a313d)", background: "var(--ghost,#1c2230)", color: "var(--text,#fff)", fontSize: 18, fontWeight: 800, cursor: "pointer", flexShrink: 0, lineHeight: 1, padding: 0 },
   menuRow: { display: "flex", flexWrap: "wrap", gap: 6, marginTop: 10, padding: 8, borderRadius: 12, background: "var(--inner,#10151d)", border: "1px solid var(--card-border,#1f2530)" },
   menuBtn: { flex: "1 1 30%", padding: "9px 6px", borderRadius: 10, border: "1px solid var(--border,#2a313d)", background: "var(--card,#141921)", color: "var(--text,#fff)", fontSize: 12.5, fontWeight: 700, cursor: "pointer" },

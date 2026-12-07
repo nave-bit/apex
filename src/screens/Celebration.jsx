@@ -7,6 +7,7 @@ import { RANK_STEP, fmtTime, perfToScore, rankProgress, rankRequirement } from "
 import { levelFromLifetime } from "../lib/xp.js";
 import { RankBadge } from "../ranks/RankBadge.jsx";
 import { S } from "../styles.js";
+import { workSetCount } from "../lib/setTypes.js";
 
 /* --------------------- CÉLÉBRATION (fin de séance) ------------------- */
 /* Fin de séance : la structure effectuée diffère de la routine → l'utilisateur choisit. */
@@ -18,7 +19,7 @@ export function RoutineUpdateModal({ pending, onKeep, onUpdate }) {
   const removed = oldKeys.filter((k) => !newKeys.includes(k)).map((k) => EX_BY_KEY[k]?.name || k);
   const setsChanged = (session.exercises || []).filter((se) => {
     const old = (routine.exercises || []).find((e) => e.key === se.key);
-    return old && (old.sets || 3) !== se.sets.length;
+    return old && (old.sets || 3) !== workSetCount(se.sets); // échauffements non comptés
   }).map((se) => EX_BY_KEY[se.key]?.name || se.key);
   return (
     <div style={{ ...S.overlay, alignItems: "center", padding: 16, zIndex: 300 }}>

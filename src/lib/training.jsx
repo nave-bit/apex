@@ -3,6 +3,7 @@ import { useState, useMemo } from "react";
 import { EXERCISES, EX_BY_KEY, MUSCLES } from "../data/exercises.jsx";
 import { bestPerfOf, fmtSet, isPD, setPerf, setValid } from "./helpers.jsx";
 import { S } from "../styles.js";
+import { isDrop, isWarmup } from "./setTypes.js";
 
 /* ================== PROGRESSION AUTOMATIQUE (double progression) ===================
    Les séries sont pré-remplies avec la dernière séance. Si TOUTES les séries de travail
@@ -21,31 +22,37 @@ export function loadIncrement(ex, w) {
   return 2.5;
 }
 export const roundLoad = (v) => Math.round(v * 4) / 4;
+/* Pré-remplissage d'un exo avec la dernière séance + progression automatique.
+   nSets = nombre de séries de TRAVAIL prévues. Les échauffements de la dernière séance sont
+   repris en tête (mêmes charges), et les séries dégressives gardent leur type. */
 export function progressionPlan(ex, lastSets, targetReps, nSets) {
   if (!ex || !lastSets?.length) return null;
   const valid = lastSets.filter((s) => setValid(ex, s));
   if (!valid.length) return null;
   const pick = (i) => valid[Math.min(i, valid.length - 1)];
-  if (ex.isTime) return { sets: Array.from({ length: nSets }, (_, i) => ({ secs: String(pick(i).secs || ""), done: false, pre: true })), bumped: false, msg: "Pré-rempli avec ta dernière séance" };
+  const keepType = (src) => (isDrop(src) ? { type: "drop" } : {});
+  if (ex.isTime) return { sets: Array.from({ length: nSets }, (_, i) => ({ secs: String(pick(i).secs || ""), done: false, pre: true, ...keepType(pick(i)) })), bumped: false, msg: "Pré-rempli avec ta dernière séance" };
   const tgt = Number(targetReps) || 0;
   const pd = isPD(ex, valid[0]);
   const work = Math.max(...valid.map((s) => Number(s.weight) || 0));
-  const workSets = valid.filter((s) => (Number(s.weight) || 0) === work);
+  const workSets = valid.filter((s) => (Number(s.weight) || 0) === work && !isDrop(s));
   const allHit = tgt > 0 && workSets.length >= Math.min(2, nSets) && workSets.every((s) => Number(s.reps) >= tgt);
   const inc = loadIncrement(ex, work);
   let kind = null;
+  const warmups = lastSets.filter((s) => isWarmup(s) && (Number(s.weight) || Number(s.reps))).slice(0, 6)
+    .map((s) => ({ weight: Number(s.weight) ? String(s.weight) : "", reps: Number(s.reps) ? String(s.reps) : "", done: false, pre: true, type: "warmup", ...(s.pd ? { pd: true } : {}) }));
   const sets = Array.from({ length: nSets }, (_, i) => {
     const src = pick(i); let w = Number(src.weight) || 0, r = Number(src.reps) || 0;
-    if (allHit && w === work) {
+    if (allHit && w === work && !isDrop(src)) {
       if (pd && work === 0) { r = r + 1; kind = "rep"; }        // poids du corps seul : +1 rep
       else { w = roundLoad(work + inc); r = tgt; kind = "load"; } // sinon : +1 cran de charge
     }
-    return { weight: w ? String(w) : "", reps: r ? String(r) : (tgt ? String(tgt) : ""), done: false, pre: true, ...(pd && !ex.bw ? { pd: true } : {}) };
+    return { weight: w ? String(w) : "", reps: r ? String(r) : (tgt ? String(tgt) : ""), done: false, pre: true, ...(pd && !ex.bw ? { pd: true } : {}), ...keepType(src) };
   });
   const msg = kind === "load" ? `⬆ +${fmtKg(inc)} kg : toutes tes reps (${tgt}) réussies la dernière fois`
     : kind === "rep" ? `⬆ +1 rep : toutes tes reps réussies la dernière fois`
     : tgt ? `Même charge, vise ${tgt} reps sur chaque série pour monter ensuite` : "Pré-rempli avec ta dernière séance";
-  return { sets, bumped: !!kind, msg };
+  return { sets: [...warmups, ...sets], bumped: !!kind, msg };
 }
 /* Disques à mettre de chaque côté de la barre. */
 const PLATES = [25, 20, 15, 10, 5, 2.5, 1.25];

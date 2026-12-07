@@ -8,6 +8,7 @@ import { fmtTime, isPD, setValid, suggestNext, uid } from "../lib/helpers.jsx";
 import { safeYtId } from "../lib/security.js";
 import { PLATE_STYLE, askNotifPermission, cancelRestNotif, fmtKg, isBarbell, loadIncrement, platesFor, progressionPlan, roundLoad, scheduleRestNotif } from "../lib/training.jsx";
 import { S } from "../styles.js";
+import { SET_TYPES, cleanSetType, isDrop, isWarmup, nextSetType, setLabel, setTypeAria, withSetType } from "../lib/setTypes.js";
 
 /* ------------------------- ROUTINE EDITOR ----------------------------- */
 export function RoutineEditor({ routine, onSave, onCancel, exPhotos, onSetPhoto }) {
@@ -170,6 +171,8 @@ export function SessionLogger({ session, onChange, lastSessionSets, prs, muscleS
   const [pinned, setPinned] = useState(session.pinned || {});   // { [exKey]: bool } priorité manuelle (override)
   const [gym, setGym] = useState(session.gym || null);          // salle de la séance
   const [gymEdit, setGymEdit] = useState(false);
+  // Astuce « touche le numéro pour changer le type de série », masquée dès la 1re utilisation.
+  const [typeHint, setTypeHint] = useState(() => { try { return !localStorage.getItem("apex_settype_hint"); } catch { return true; } });
 
   // Sauvegarde continue de la séance en cours (survit à la fermeture de la page).
   useEffect(() => { onChange && onChange({ data, startedAt: startRef.current, pinned, gym, restEnd, restTotal }); }, [data, pinned, gym, restEnd]);
@@ -235,10 +238,17 @@ export function SessionLogger({ session, onChange, lastSessionSets, prs, muscleS
   const ssLabels = (() => { const m = {}; let n = 0; data.forEach((e) => { if (e.ss && !(e.ss in m)) m[e.ss] = String.fromCharCode(65 + n++); }); return m; })();
   const linkNext = (ei) => setData((prev) => { if (ei >= prev.length - 1) return prev; const tag = prev[ei].ss || prev[ei + 1].ss || uid(); return prev.map((e, i) => (i === ei || i === ei + 1) ? { ...e, ss: tag } : e); });
   const unlink = (ei) => setData((prev) => { const tag = prev[ei].ss; let next = prev.map((e, i) => i === ei ? { ...e, ss: undefined } : e); const left = next.filter((e) => e.ss === tag); if (left.length < 2) next = next.map((e) => e.ss === tag ? { ...e, ss: undefined } : e); return next; });
+  // Type de série : normale → échauffement (É) → dégressive (D) → normale.
+  const cycleType = (ei, si) => {
+    setData((prev) => prev.map((ex, i) => i !== ei ? ex : { ...ex, sets: ex.sets.map((s, j) => j !== si ? s : { ...withSetType(s, nextSetType(s.type)), pre: false }) }));
+    if (typeHint) { setTypeHint(false); try { localStorage.setItem("apex_settype_hint", "1"); } catch {} }
+  };
   const validateSet = (ei, si) => {
     const wasDone = data[ei].sets[si]?.done;
     setData((prev) => prev.map((ex, i) => i !== ei ? ex : { ...ex, sets: ex.sets.map((s, j) => j !== si ? s : { ...s, done: !s.done, pre: false }) }));
     if (wasDone) return; // on dé-valide : pas de repos
+    // Série dégressive juste après : on l'enchaîne sans repos.
+    if (isDrop(data[ei].sets[si + 1])) { setFocus({ ei, si: si + 1 }); return; }
     const tag = data[ei].ss;
     if (tag) {
       const mem = ssMembers(tag); const pos = mem.indexOf(ei);
@@ -249,7 +259,8 @@ export function SessionLogger({ session, onChange, lastSessionSets, prs, muscleS
       }
       const r = Math.max(...mem.map((i) => data[i].rest || 90)); startRest(r, EX_BY_KEY[data[mem[0]].key]?.name); return;
     }
-    startRest(data[ei].rest || 90, EX_BY_KEY[data[ei].key]?.name);
+    const base = data[ei].rest || 90;
+    startRest(isWarmup(data[ei].sets[si]) ? Math.min(base, 60) : base, EX_BY_KEY[data[ei].key]?.name); // échauffement : 60 s max
   };
   const addSet = (ei) => setData((prev) => prev.map((ex, i) => i !== ei ? ex : { ...ex, sets: [...ex.sets, EX_BY_KEY[ex.key].isTime ? { secs: "", done: false } : { weight: ex.sets[ex.sets.length - 1]?.weight || "", reps: ex.sets[ex.sets.length - 1]?.reps || "", done: false, ...(ex.sets[ex.sets.length - 1]?.pd ? { pd: true } : {}) }] }));
   // Signale l'exo « au poids du corps » (PD) : le poids saisi devient un lest optionnel.
@@ -418,7 +429,8 @@ export function SessionLogger({ session, onChange, lastSessionSets, prs, muscleS
                 </div>
                 <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 6, marginTop: 4 }}>
                   {ex.sets.map((set, si) => {
-                    const isPR = !meta.isTime && pr && Number(set.weight) > Number(pr) && Number(set.reps) >= 1;
+                    const isPR = !meta.isTime && !isWarmup(set) && pr && Number(set.weight) > Number(pr) && Number(set.reps) >= 1;
+                    const tInfo = SET_TYPES[cleanSetType(set.type)];
                     const inp = { ...S.logInput, ...(set.done ? S.logDone : {}), ...(set.pre ? S.logPre : {}) };
                     const isFocus = focus && focus.ei === ei && focus.si === si;
                     const onF = () => setFocus({ ei, si });
@@ -427,10 +439,12 @@ export function SessionLogger({ session, onChange, lastSessionSets, prs, muscleS
                     return (
                       <React.Fragment key={si}>
                       <div style={S.setGrid} onClick={onF}>
-                        <span style={{ display: "flex", flexDirection: "column", alignItems: "center", lineHeight: 1.05 }}>
-                          <b style={{ fontSize: 14, opacity: set.done ? 1 : 0.55 }}>{isPR ? "🏆" : si + 1}</b>
+                        <button type="button" aria-label={setTypeAria(set)} title="Normale → Échauffement → Dégressive"
+                          onClick={(e) => { e.stopPropagation(); cycleType(ei, si); }}
+                          style={{ ...S.setTypeBtn, ...(tInfo ? { color: tInfo.color, borderColor: `${tInfo.color}66`, background: `${tInfo.color}1f` } : {}) }}>
+                          <b style={{ fontSize: 14, opacity: set.done || tInfo ? 1 : 0.55 }}>{isPR ? "🏆" : setLabel(ex.sets, si)}</b>
                           {!meta.isTime && isPD(meta, set) && <span style={{ ...S.pdTag, marginRight: 0, marginTop: 2, fontSize: 8.5, padding: "0 4px" }}>PD</span>}
-                        </span>
+                        </button>
                         {meta.isTime ? (
                           <input type="text" inputMode="decimal" placeholder="s" value={set.secs} onFocus={onF} onChange={(e) => update(ei, si, "secs", e.target.value)} style={{ ...inp, gridColumn: "2 / 4" }} />
                         ) : (
@@ -468,6 +482,9 @@ export function SessionLogger({ session, onChange, lastSessionSets, prs, muscleS
                     );
                   })}
                 </div>
+                {typeHint && ei === 0 && (
+                  <div style={S.setTypeHint}>Astuce : touche le numéro d'une série pour la passer en <b style={{ color: SET_TYPES.warmup.color }}>É</b>chauffement ou en <b style={{ color: SET_TYPES.drop.color }}>D</b>égressive. L'échauffement ne compte pas dans tes records.</div>
+                )}
                 <div style={{ display: "flex", gap: 8, marginTop: 10, flexWrap: "wrap" }}>
                   <button style={{ ...S.btnGhost, flex: 1, padding: "10px 12px" }} onClick={() => addSet(ei)}>＋ Série</button>
                   {!meta.isTime && (meta.bw

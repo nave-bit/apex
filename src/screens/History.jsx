@@ -5,6 +5,7 @@ import { EX_BY_KEY } from "../data/exercises.jsx";
 import { fmt1RM, isPD, setPerf, setValid } from "../lib/helpers.jsx";
 import { durationSuggestion, fixSuggestion, fmtDur } from "../lib/training.jsx";
 import { S } from "../styles.js";
+import { SET_TYPES, cleanSetType, isWarmup, nextSetType, setLabel, setTypeAria, withSetType } from "../lib/setTypes.js";
 
 /* --------------------------- HISTORIQUE ------------------------------- */
 /* date ISO <-> valeur d'un <input type="datetime-local"> (heure locale) */
@@ -12,7 +13,7 @@ const toLocalInput = (iso) => { const d = new Date(iso || Date.now()); const p =
 const fromLocalInput = (v) => { const d = new Date(v); return isNaN(+d) ? null : d.toISOString(); };
 export function History({ history, bw, profile, routines, lifts, prs, gyms = [], anomalies = {}, onAnomalyOk, onClear, onDeleteSession, onUpdateSession, focusSessionId, onFocusHandled, flash }) {
   // volume : pour les séries PD, la charge = poids du corps + lest
-  const volumeOf = (s) => { let v = 0; s.exercises.forEach((ex) => { const meta = EX_BY_KEY[ex.key]; ex.sets.forEach((st) => { const load = isPD(meta, st) ? (Number(bw) || 0) + (Number(st.weight) || 0) : (Number(st.weight) || 0); v += load * (Number(st.reps) || 0); }); }); return Math.round(v); };
+  const volumeOf = (s) => { let v = 0; s.exercises.forEach((ex) => { const meta = EX_BY_KEY[ex.key]; ex.sets.forEach((st) => { if (isWarmup(st)) return; const load = isPD(meta, st) ? (Number(bw) || 0) + (Number(st.weight) || 0) : (Number(st.weight) || 0); v += load * (Number(st.reps) || 0); }); }); return Math.round(v); };
   const prevSameName = (s, idx) => history.slice(idx + 1).find((h) => h.name === s.name && h.routineId === s.routineId);
   const [openId, setOpenId] = useState(null);
   const [editing, setEditing] = useState(null); // session en cours d'édition (copie)
@@ -31,6 +32,7 @@ export function History({ history, bw, profile, routines, lifts, prs, gyms = [],
     const v = val.replace(",", "."); if (v !== "" && !/^\d*\.?\d*$/.test(v)) return;
     setEditing((p) => ({ ...p, exercises: p.exercises.map((ex, i) => i !== ei ? ex : { ...ex, sets: ex.sets.map((st, j) => j !== si ? st : { ...st, [field]: v }) }) }));
   };
+  const cycleTypeEdit = (ei, si) => setEditing((p) => ({ ...p, exercises: p.exercises.map((ex, i) => i !== ei ? ex : { ...ex, sets: ex.sets.map((st, j) => j !== si ? st : withSetType(st, nextSetType(st.type))) }) }));
   const delSet = (ei, si) => setEditing((p) => ({ ...p, exercises: p.exercises.map((ex, i) => i !== ei ? ex : { ...ex, sets: ex.sets.filter((_, j) => j !== si) }) }));
   const addSetEdit = (ei) => setEditing((p) => ({ ...p, exercises: p.exercises.map((ex, i) => { if (i !== ei) return ex; const last = ex.sets[ex.sets.length - 1] || {}; return { ...ex, sets: [...ex.sets, EX_BY_KEY[ex.key]?.isTime ? { secs: "" } : { weight: last.weight || "", reps: last.reps || "", ...(last.pd ? { pd: true } : {}) }] }; }) }));
   const togglePDEdit = (ei) => setEditing((p) => ({ ...p, exercises: p.exercises.map((ex, i) => { if (i !== ei) return ex; const on = !ex.sets.every((st) => st.pd); return { ...ex, sets: ex.sets.map((st) => ({ ...st, pd: on })) }; }) }));
@@ -93,7 +95,8 @@ export function History({ history, bw, profile, routines, lifts, prs, gyms = [],
                           <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 3 }}>
                             {ex.sets.map((st, i) => (
                               <div key={i} style={{ display: "flex", gap: 10, fontSize: 13, opacity: 0.8, paddingLeft: 36 }}>
-                                <span style={{ width: 16, opacity: 0.5 }}>{i + 1}</span>
+                                <span style={{ width: 16, opacity: SET_TYPES[cleanSetType(st.type)] ? 1 : 0.5, color: SET_TYPES[cleanSetType(st.type)]?.color, fontWeight: SET_TYPES[cleanSetType(st.type)] ? 800 : undefined }}
+                                  title={SET_TYPES[cleanSetType(st.type)]?.label}>{setLabel(ex.sets, i)}</span>
                                 {meta?.isTime ? <span>{st.secs}s</span> : <span>{isPD(meta, st) ? (Number(st.weight) ? `PD + ${st.weight} kg` : "PD") : `${st.weight || "—"} kg`} × {st.reps || "—"}{setValid(meta, st) ? ` · 1RM ${fmt1RM(meta, setPerf(meta, st, bw))}` : ""}</span>}
                               </div>
                             ))}
@@ -157,10 +160,11 @@ export function History({ history, bw, profile, routines, lifts, prs, gyms = [],
                       {ex.sets.map((st, si) => { const issue = (anomalies[editing.id] || []).find((a) => a.exKey === ex.key && a.setIdx === si); const sg = issue ? fixSuggestion(history, editing, ex.key, si) : null; return (
                         <div key={si} style={issue ? S.badRow : undefined}>
                           <div style={{ ...S.setGrid, gridTemplateColumns: "34px minmax(0,1fr) minmax(0,1fr) 36px" }}>
-                            <span style={{ display: "flex", flexDirection: "column", alignItems: "center", lineHeight: 1.05 }}>
-                              <b style={{ fontSize: 14, opacity: issue ? 1 : 0.55, color: issue ? "#d97706" : undefined }}>{issue ? "⚠" : si + 1}</b>
+                            <button type="button" aria-label={setTypeAria(st)} title="Normale → Échauffement → Dégressive" onClick={() => cycleTypeEdit(ei, si)}
+                              style={{ ...S.setTypeBtn, ...(SET_TYPES[cleanSetType(st.type)] ? { color: SET_TYPES[cleanSetType(st.type)].color, borderColor: `${SET_TYPES[cleanSetType(st.type)].color}66`, background: `${SET_TYPES[cleanSetType(st.type)].color}1f` } : {}) }}>
+                              <b style={{ fontSize: 14, opacity: issue || st.type ? 1 : 0.55, color: issue ? "#d97706" : undefined }}>{issue ? "⚠" : setLabel(ex.sets, si)}</b>
                               {!meta?.isTime && isPD(meta, st) && <span style={{ ...S.pdTag, marginRight: 0, marginTop: 2, fontSize: 8.5, padding: "0 4px" }}>PD</span>}
-                            </span>
+                            </button>
                             {meta?.isTime ? (
                               <input inputMode="decimal" placeholder="s" value={st.secs || ""} onChange={(e) => editSet(ei, si, "secs", e.target.value)} style={{ ...S.logInput, gridColumn: "2 / 4" }} />
                             ) : (

@@ -1,6 +1,7 @@
 // Extrait de src/App.jsx (découpage automatique — logique inchangée).
 import { useState, useMemo } from "react";
 import { S } from "../styles.js";
+import { isWarmup } from "../lib/setTypes.js";
 
 /* ----------------------------- PROFIL (hub) -------------------------- */
 /* Streak hebdomadaire : nombre de semaines consécutives (jusqu'à cette semaine
@@ -74,6 +75,7 @@ export function StreakBadges({ history, levelInfo, prs, lifts, bw }) {
       se.exercises?.forEach((e) => {
         exSet.add(e.key);
         e.sets.forEach((st) => {
+          if (isWarmup(st)) return; // l'échauffement ne compte pas
           v += (Number(st.weight) || 0) * (Number(st.reps) || 0);
           const r = Number(st.reps) || 0; if (r > (maxReps[e.key] || 0)) maxReps[e.key] = r;
           const sc = Number(st.secs) || 0; if (sc > (maxSecs[e.key] || 0)) maxSecs[e.key] = sc;

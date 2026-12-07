@@ -23,6 +23,7 @@ import { SeancesHub } from "./screens/Ranks.jsx";
 import { buildPublicStats, socialApi } from "./social/api.js";
 import { KEYFRAMES, S } from "./styles.js";
 import { ProfilePic, applyTheme } from "./theme/themes.jsx";
+import { isWarmup, workSetCount } from "./lib/setTypes.js";
 
 /* ------------------- Écrans chargés à la demande (lazy) -------------------
    Ces écrans ne sont pas nécessaires à l'ouverture de l'appli : ils sont mis dans des
@@ -448,7 +449,7 @@ function AppMain() {
   const weightHistoryFor = (exKey) => {
     const pts = [];
     [...history].reverse().forEach((s) => { const f = s.exercises?.find((e) => e.key === exKey); if (!f) return;
-      let maxW = 0, bestSet = null; f.sets.forEach((st) => { const w = Number(st.weight) || 0; if (w > maxW) { maxW = w; bestSet = st; } });
+      let maxW = 0, bestSet = null; f.sets.forEach((st) => { if (isWarmup(st)) return; const w = Number(st.weight) || 0; if (w > maxW) { maxW = w; bestSet = st; } });
       if (maxW > 0) pts.push({ date: s.date, value: maxW, sessionId: s.id, weight: maxW, reps: bestSet ? Number(bestSet.reps) || null : null }); });
     return pts;
   };
@@ -487,7 +488,7 @@ function AppMain() {
     const r = routines.find((x) => x.id === session.routineId);
     if (!r) return null; // routine non enregistrée (préconstruite lancée direct…) → pas de question
     const a = (r.exercises || []).map((e) => `${e.key}:${e.sets || 3}`).join("|");
-    const b = (session.exercises || []).map((e) => `${e.key}:${e.sets.length}`).join("|");
+    const b = (session.exercises || []).map((e) => `${e.key}:${workSetCount(e.sets)}`).join("|"); // échauffements non comptés
     return a !== b ? r : null;
   };
 
@@ -510,8 +511,9 @@ function AppMain() {
         ...r,
         exercises: session.exercises.map((se) => {
           const old = (r.exercises || []).find((e) => e.key === se.key);
-          const lastReps = [...se.sets].reverse().find((s) => s.reps)?.reps;
-          return { key: se.key, sets: se.sets.length, targetReps: Number(lastReps) || old?.targetReps || 8, rest: se.rest || old?.rest || 90, ...(se.ss ? { ss: se.ss } : {}) };
+          // reps visées = dernière série normale (ni échauffement ni dégressive)
+          const lastReps = ([...se.sets].reverse().find((s) => s.reps && !s.type) || [...se.sets].reverse().find((s) => s.reps && !isWarmup(s)))?.reps;
+          return { key: se.key, sets: workSetCount(se.sets), targetReps: Number(lastReps) || old?.targetReps || 8, rest: se.rest || old?.rest || 90, ...(se.ss ? { ss: se.ss } : {}) };
         }),
       }));
       flash("Routine mise à jour ✓");

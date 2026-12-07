@@ -3,6 +3,21 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Les versions suivent
 [SemVer](https://semver.org/lang/fr/) : MAJEUR.MINEUR.CORRECTIF.
 
+## [1.2.0] — 2026-12-07
+
+### Ajouté
+- **Types de série** : normale (par défaut), **échauffement (É)** ou **dégressive (D)**. On change le
+  type en touchant le numéro de la série, pendant la séance ou en modifiant une séance de l'historique.
+  - L'échauffement est enregistré mais ne compte pas dans les records, les 1RM, les rangs, l'XP, le volume,
+    les défis, les badges ni la progression automatique. Le repos qui suit est limité à 60 s.
+  - La série dégressive compte comme une série de travail. Elle est enchaînée sans repos après la série précédente.
+  - À la séance suivante, les échauffements sont repris en tête et les dégressives gardent leur type.
+  - Import Hevy : `warmup` → échauffement, `dropset` → dégressive. L'export CSV a une colonne `type_serie`.
+- 13 tests automatisés pour cette fonctionnalité.
+
+### Modifié
+- La routine enregistre et compare le nombre de séries **de travail** : les échauffements ne déclenchent plus la question « mettre à jour la routine ? ».
+
 ## [1.1.0] — 2026-12-07
 
 Aucun changement visible pour l'utilisateur : réorganisation du code, outils et sécurité.
