@@ -28,8 +28,9 @@ Les règles sont maintenant **dans le dépôt** et **testées automatiquement** 
 |---|---|
 | `supabase/core.sql` | Tables `apex_data`, `profiles`, `friendships`, `challenges`, `challenge_members` : RLS activée, règles, contraintes de taille et de format, fonctions `search_profiles`, `friends_overview`, `challenge_people` |
 | `supabase/chat.sql`, `chat-images.sql` | Messages : uniquement entre amis acceptés, anti-spam, taille des photos limitée |
+| `supabase/avatars.sql` | Miniature de la photo de profil (96 px, image base64 ≤ 40 000 caractères, SVG refusé), lisible uniquement par les amis acceptés via `friend_avatars()` |
 | `supabase/rgpd.sql` | `delete_my_account` : suppression complète du compte |
-| `supabase/tests/rls.test.sql` | 42 vérifications sur une base jetable (CI GitHub) : lecture et écriture des données d'un autre compte, faux pseudo, auto-acceptation d'amitié, invitation d'un non-ami à un défi, fuite des participants d'un autre défi, chat avec un non-ami, suppression du compte… |
+| `supabase/tests/rls.test.sql` | 50 vérifications sur une base jetable (CI GitHub) : lecture et écriture des données d'un autre compte, faux pseudo, auto-acceptation d'amitié, invitation d'un non-ami à un défi, fuite des participants d'un autre défi, chat avec un non-ami, suppression du compte… |
 
 Principes appliqués :
 

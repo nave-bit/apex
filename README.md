@@ -11,7 +11,7 @@ exercice par exercice et muscle par muscle, et te classe de **Bronze** à **Chal
 - **Progression** : XP et niveau, statistiques, calendrier, mensurations, objectifs, bilans,
   détection des stagnations et des saisies anormales.
 - **Cardio, callisthénie, nutrition** (calories et macros selon l'objectif).
-- **Social** (avec un compte) : amis, classements, défis, chat avec photos.
+- **Social** (avec un compte) : amis, classements, défis, chat avec photos et photos de profil.
 - **Import / export** : sauvegarde complète, séances partagées, import CSV depuis Hevy.
 - **Hors-ligne** : l'appli s'ouvre et fonctionne sans réseau, à la salle.
 - **Vie privée** : sans compte, tout reste sur l'appareil ; avec un compte, consentement RGPD,
@@ -72,13 +72,14 @@ Supabase → SQL Editor → New query, **dans cet ordre** :
 3. `chat.sql` : messages entre amis
 4. `chat-images.sql` : photos dans le chat
 5. `ranks.sql` : rangs
-6. `rgpd.sql` : suppression du compte par l'utilisateur
+6. `avatars.sql` : photo de profil visible par les amis (chat)
+7. `rgpd.sql` : suppression du compte par l'utilisateur
 
 Tous les fichiers sont rejouables. Pour une base **déjà en production**, lire d'abord l'en-tête de
 `core.sql`.
 
 **Sécurité** : la clé publique est visible par tous. La seule vraie protection est la **Row Level
-Security**, testée automatiquement par `supabase/tests/rls.test.sql` (42 vérifications : un compte ne
+Security**, testée automatiquement par `supabase/tests/rls.test.sql` (50 vérifications : un compte ne
 peut ni lire ni modifier les données d'un autre, etc.). Voir [SECURITY.md](SECURITY.md).
 
 Réglages à faire dans le Dashboard (Authentication) : confirmation d'e-mail, mot de passe de 8 caractères minimum avec la protection

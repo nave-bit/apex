@@ -86,6 +86,27 @@ export function readAvatarSquare(file, size = 256, quality = 0.82) {
     reader.readAsDataURL(file);
   });
 }
+/* Miniature (96 × 96 px, JPEG) de la photo de profil, publiée pour les amis (chat). ≈ 5 Ko. */
+export function avatarThumb(dataUrl, size = 96, quality = 0.8) {
+  return new Promise((resolve) => {
+    const src = safeDataImg(dataUrl);
+    if (!src) return resolve(null);
+    const img = new window.Image();
+    img.onload = () => {
+      try {
+        const side = Math.min(img.width, img.height);
+        const canvas = document.createElement("canvas");
+        canvas.width = size; canvas.height = size;
+        const g = canvas.getContext("2d");
+        g.imageSmoothingQuality = "high";
+        g.drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, size, size);
+        resolve(canvas.toDataURL("image/jpeg", quality));
+      } catch { resolve(null); }
+    };
+    img.onerror = () => resolve(null);
+    img.src = src;
+  });
+}
 /* Pastille ronde : photo de profil, ou initiale du pseudo si aucune photo. */
 export function ProfilePic({ profile, size = 40, onClick, title, ring }) {
   const src = safeDataImg(profile?.avatar);

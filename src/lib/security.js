@@ -35,6 +35,9 @@ export const safeYtId = (id) => (typeof id === "string" && YT_ID_RE.test(id) ? i
 // (pistage) ni de caractères pouvant casser la règle CSS (injection).
 const SAFE_IMG_RE = /^data:image\/(?:jpeg|png|webp|gif);base64,[A-Za-z0-9+/]+=*$/;
 export const safeDataImg = (v) => (typeof v === "string" && v.length < 5_000_000 && SAFE_IMG_RE.test(v) ? v : null);
+// Miniature de photo de profil d'un ami (donnée d'un autre compte) : image base64, 40 000 caractères max.
+export const AVATAR_MAX = 40000;
+export const safeAvatar = (v) => (typeof v === "string" && v.length <= AVATAR_MAX && safeDataImg(v) ? v : null);
 // Neutralise les formules (=, +, -, @) quand un CSV est ouvert dans Excel / Sheets.
 export const csvCell = (c) => { let t = String(c ?? ""); if (/^[=+\-@\t\r]/.test(t)) t = "'" + t; return `"${t.replace(/"/g, '""')}"`; };
 export const MAX_IMPORT_BYTES = 25 * 1024 * 1024;

@@ -44,3 +44,30 @@ describe("socialErr", () => {
     expect(socialErr({ code: "23505", message: "duplicate key" })).toMatch(/déjà pris/);
   });
 });
+
+describe("photos de profil des amis", () => {
+  test("safeAvatar n'accepte qu'une petite image base64", async () => {
+    const { safeAvatar } = await import("../src/lib/security.js");
+    expect(safeAvatar("data:image/jpeg;base64,Qk9C")).toBe("data:image/jpeg;base64,Qk9C");
+    expect(safeAvatar("data:image/svg+xml;base64,PHN2Zz4=")).toBeNull();
+    expect(safeAvatar("https://exemple.fr/photo.jpg")).toBeNull();
+    expect(safeAvatar("data:image/jpeg;base64," + "A".repeat(40000))).toBeNull();
+    expect(safeAvatar(null)).toBeNull();
+  });
+
+  test("loadFriendAvatars : garde seulement les photos valides, tolère les erreurs", async () => {
+    const { loadFriendAvatars } = await import("../src/social/api.js");
+    const ok = await loadFriendAvatars({ avatars: async () => [
+      { user_id: "u1", avatar: "data:image/jpeg;base64,Qk9C" },
+      { user_id: "u2", avatar: "javascript:alert(1)" },
+      { user_id: "__proto__", avatar: "data:image/png;base64,iVBORw0KGgo=" },
+      null,
+    ] });
+    expect(ok.u1).toBe("data:image/jpeg;base64,Qk9C");
+    expect(ok.u2).toBeUndefined();
+    expect({}.avatar).toBeUndefined();
+    expect(await loadFriendAvatars({ avatars: async () => { throw new Error("function friend_avatars does not exist"); } })).toEqual({});
+    expect(await loadFriendAvatars({})).toEqual({});
+    expect(await loadFriendAvatars(null)).toEqual({});
+  });
+});

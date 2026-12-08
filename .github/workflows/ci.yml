@@ -63,11 +63,11 @@ jobs:
         run: psql -v ON_ERROR_STOP=1 -q -f supabase/tests/supabase-stub.sql
       - name: Schéma (dans l'ordre du README)
         run: |
-          for f in core exercises chat chat-images ranks rgpd; do
+          for f in core exercises chat chat-images ranks avatars rgpd; do
             echo "→ $f.sql"; psql -v ON_ERROR_STOP=1 -q -f supabase/$f.sql > /dev/null
           done
       - name: Rejouer le schéma (doit être idempotent)
         run: |
-          for f in core chat chat-images ranks rgpd; do psql -v ON_ERROR_STOP=1 -q -f supabase/$f.sql > /dev/null; done
+          for f in core chat chat-images ranks avatars rgpd; do psql -v ON_ERROR_STOP=1 -q -f supabase/$f.sql > /dev/null; done
       - name: Tests RLS
         run: psql -v ON_ERROR_STOP=1 -q -f supabase/tests/rls.test.sql

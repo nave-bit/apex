@@ -3,7 +3,7 @@
 import { CHAT_MAX } from "./Chat.jsx";
 import { EX_BY_KEY, MUSCLES } from "../data/exercises.jsx";
 import { bestPerfOf, fmt1RM, isPD, perfToScore, setValid } from "../lib/helpers.jsx";
-import { BAD_KEYS, isPlainObj, testHook } from "../lib/security.js";
+import { BAD_KEYS, isPlainObj, safeAvatar, testHook } from "../lib/security.js";
 import { getSupabase } from "../lib/supabase.js";
 
 
@@ -73,6 +73,17 @@ export let MSG_COLS = MSG_COLS_IMG; // repli sans photos si chat-images.sql n'a 
 export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /* Le chat n'est pas encore installé sur le serveur (supabase/chat.sql pas lancé) ? */
 export const chatMissing = (e) => /PGRST202|PGRST205|42P01|chat_threads|relation .*messages/i.test(`${e?.code || ""} ${e?.message || ""}`);
+/* Photos des amis -> { user_id: miniature validée }. Tolère l'absence de la fonction SQL (avatars.sql pas encore lancé). */
+export async function loadFriendAvatars(a) {
+  if (!a?.avatars) return {};
+  try {
+    const rows = await a.avatars();
+    const out = Object.create(null);
+    for (const r of Array.isArray(rows) ? rows : []) { const id = String(r?.user_id || ""); const img = safeAvatar(r?.avatar); if (id && img) out[id] = img; }
+    return out;
+  } catch { return {}; }
+}
+
 /* ---- Accès aux données (Supabase). En test : window.__APEX_SOCIAL__ fournit une version factice. ---- */
 export async function socialApi() {
   const fakeSocial = testHook("__APEX_SOCIAL__"); if (fakeSocial) return fakeSocial;
@@ -84,6 +95,9 @@ export async function socialApi() {
     myProfile: async () => chk(await sb.from("profiles").select("pseudo, share").eq("id", uid).maybeSingle()),
     // Stats envoyées seulement si l'utilisateur a choisi de les partager.
     saveProfile: async ({ pseudo, share, stats }) => chk(await sb.from("profiles").upsert({ id: uid, pseudo, share: !!share, stats: share ? stats : null, updated_at: new Date().toISOString() })),
+    // Miniature de la photo de profil (null = retirée). Visible seulement par les amis (supabase/avatars.sql).
+    saveAvatar: async (avatar) => chk(await sb.from("profiles").update({ avatar: avatar || null }).eq("id", uid)),
+    avatars: async () => chk(await sb.rpc("friend_avatars")) || [],
     search: async (q) => chk(await sb.rpc("search_profiles", { q })) || [],
     overview: async () => chk(await sb.rpc("friends_overview")) || [],
     request: async (other) => chk(await sb.from("friendships").insert({ requester: uid, addressee: other })),

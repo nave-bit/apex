@@ -3,6 +3,19 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Les versions suivent
 [SemVer](https://semver.org/lang/fr/) : MAJEUR.MINEUR.CORRECTIF.
 
+## [1.3.0] — 2026-12-08
+
+### Ajouté
+- **Photo de profil dans le chat** : celle de ton ami s'affiche dans la liste des conversations, en haut de la
+  conversation et à côté de ses messages. Les amis sans photo gardent leur initiale.
+  - L'appli publie automatiquement une miniature (96 × 96 px, JPEG ≈ 2 à 5 Ko) quand tu ajoutes, changes ou retires
+    ta photo. La photo d'origine reste privée.
+  - `supabase/avatars.sql` (à lancer une fois) : colonne `profiles.avatar` et fonction `friend_avatars()`.
+    Le fichier est purement additif, sans risque pour une base en production. Tant qu'il n'est pas lancé, le chat affiche les initiales comme avant.
+  - Sécurité : photo visible uniquement par les amis acceptés, format et taille contrôlés côté serveur et côté appli.
+    8 nouvelles vérifications SQL (50 au total) et 2 nouveaux tests unitaires.
+- Page de confidentialité mise à jour : la miniature de profil est visible par les amis.
+
 ## [1.2.0] — 2026-12-07
 
 ### Ajouté

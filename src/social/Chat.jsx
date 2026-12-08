@@ -7,6 +7,7 @@
    Les messages sont affichés comme du texte brut (jamais interprétés en HTML).
    ========================================================================= */
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { safeAvatar } from "../lib/security.js";
 
 export const CHAT_MAX = 1000;
 const ACCENT = "var(--accent,#e0245e)";
@@ -92,8 +93,14 @@ const st = {
   send: { width: 42, height: 42, borderRadius: "50%", border: "none", flexShrink: 0, fontSize: 18, fontWeight: 900, color: "#fff", cursor: "pointer" },
 };
 
-export function Avatar({ pseudo, size = 40 }) {
-  return <div style={{ ...st.avatar, width: size, height: size, fontSize: size * 0.4 }} aria-hidden="true">{(pseudo || "?").slice(0, 1).toUpperCase()}</div>;
+/* Photo de profil de l'ami (miniature validée), sinon l'initiale de son pseudo. */
+export function Avatar({ pseudo, src, size = 40 }) {
+  const img = safeAvatar(src);
+  return (
+    <div style={{ ...st.avatar, width: size, height: size, fontSize: size * 0.4, ...(img ? { background: "var(--inner,#e5e7eb)", overflow: "hidden" } : null) }} aria-hidden="true">
+      {img ? <img src={img} alt="" draggable={false} style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} /> : (pseudo || "?").slice(0, 1).toUpperCase()}
+    </div>
+  );
 }
 
 /* Liste des conversations + amis sans conversation (pour en démarrer une). */
@@ -119,7 +126,7 @@ export function ChatThreads({ threads, friends, onOpen, cardStyle, titleStyle, u
               const f = friends.find((x) => x.user_id === t.other_id) || { user_id: t.other_id, pseudo: t.pseudo, notFriend: true };
               return (
                 <button key={t.other_id} style={st.row} onClick={() => onOpen(f)}>
-                  <Avatar pseudo={f.pseudo || t.pseudo} />
+                  <Avatar pseudo={f.pseudo || t.pseudo} src={f.avatar} />
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
                       <span style={{ fontWeight: t.unread ? 900 : 700, fontSize: 14.5 }}>@{f.pseudo || t.pseudo}</span>
@@ -143,7 +150,7 @@ export function ChatThreads({ threads, friends, onOpen, cardStyle, titleStyle, u
           <div style={{ display: "grid", gap: 6, marginTop: 10 }}>
             {without.map((f) => (
               <button key={f.user_id} style={st.row} onClick={() => onOpen(f)}>
-                <Avatar pseudo={f.pseudo} size={34} />
+                <Avatar pseudo={f.pseudo} src={f.avatar} size={34} />
                 <span style={{ flex: 1, fontWeight: 700 }}>@{f.pseudo}</span>
                 <span style={{ fontSize: 12.5, fontWeight: 800, color: ACCENT }}>💬 Écrire</span>
               </button>
@@ -236,7 +243,7 @@ export function ChatSheet({ api, friend, isFriend, onClose, onChanged, flash, in
     <div style={st.page} role="dialog" aria-label={`Conversation avec @${friend.pseudo}`}>
       <div style={st.head}>
         <button style={st.back} onClick={onClose} aria-label="Retour">‹</button>
-        <Avatar pseudo={friend.pseudo} size={36} />
+        <Avatar pseudo={friend.pseudo} src={friend.avatar} size={36} />
         <div style={{ flex: 1, minWidth: 0 }}>
           <div style={{ fontWeight: 800, fontSize: 16 }}>@{friend.pseudo}</div>
           {!isFriend && <div style={{ fontSize: 11.5, opacity: 0.6 }}>Vous n'êtes plus amis</div>}
@@ -252,20 +259,26 @@ export function ChatSheet({ api, friend, isFriend, onClose, onChanged, flash, in
             <div style={{ fontSize: 34 }}>👋</div>Dis bonjour à @{friend.pseudo} !
           </div>
         )}
-        {msgs.map((m) => {
+        {msgs.map((m, i) => {
           const mine = m.sender !== other;
           const day = fmtDay(m.created_at); const showDay = day !== lastDay; lastDay = day;
+          // Photo de l'ami à côté du dernier message d'une suite (comme dans les messageries habituelles).
+          const next = msgs[i + 1];
+          const lastOfRun = !mine && (!next || next.sender !== m.sender || fmtDay(next.created_at) !== day);
           return (
             <React.Fragment key={m.id}>
               {showDay && <div style={st.day}>{day}</div>}
               <div style={{ display: "flex", flexDirection: "column", alignItems: mine ? "flex-end" : "flex-start" }}>
-                <div style={{ ...st.bubble, ...(m.has_image ? { padding: m.body ? "4px 4px 8px" : 4 } : null), ...(mine ? { background: ACCENT, color: "#fff", borderBottomRightRadius: 6 } : { background: "var(--card,#fff)", borderBottomLeftRadius: 6, boxShadow: "0 1px 2px rgba(0,0,0,.06)" }) }}
-                  onContextMenu={mine ? (e) => { e.preventDefault(); remove(m); } : undefined}
-                  onDoubleClick={mine ? () => remove(m) : undefined} title={mine ? "Double-clic ou appui long : supprimer" : undefined}>
-                  {m.has_image && <ChatImage api={api} id={m.id} onOpen={setViewer} />}
-                  {m.body && <div style={m.has_image ? { padding: "6px 8px 0" } : undefined}>{m.body}</div>}
+                <div style={{ display: "flex", alignItems: "flex-end", gap: 6, maxWidth: "100%", justifyContent: mine ? "flex-end" : "flex-start" }}>
+                  {!mine && (lastOfRun ? <Avatar pseudo={friend.pseudo} src={friend.avatar} size={28} /> : <div style={{ width: 28, flexShrink: 0 }} />)}
+                  <div style={{ ...st.bubble, ...(m.has_image ? { padding: m.body ? "4px 4px 8px" : 4 } : null), ...(mine ? { background: ACCENT, color: "#fff", borderBottomRightRadius: 6 } : { background: "var(--card,#fff)", borderBottomLeftRadius: 6, boxShadow: "0 1px 2px rgba(0,0,0,.06)" }) }}
+                    onContextMenu={mine ? (e) => { e.preventDefault(); remove(m); } : undefined}
+                    onDoubleClick={mine ? () => remove(m) : undefined} title={mine ? "Double-clic ou appui long : supprimer" : undefined}>
+                    {m.has_image && <ChatImage api={api} id={m.id} onOpen={setViewer} />}
+                    {m.body && <div style={m.has_image ? { padding: "6px 8px 0" } : undefined}>{m.body}</div>}
+                  </div>
                 </div>
-                <div style={{ fontSize: 10.5, opacity: 0.5, margin: "2px 6px 4px" }}>{fmtTime(m.created_at)}{mine && m.read_at ? " · Lu" : ""}</div>
+                <div style={{ fontSize: 10.5, opacity: 0.5, margin: mine ? "2px 6px 4px" : "2px 6px 4px 40px" }}>{fmtTime(m.created_at)}{mine && m.read_at ? " · Lu" : ""}</div>
               </div>
             </React.Fragment>
           );

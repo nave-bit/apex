@@ -1,7 +1,7 @@
 -- =====================================================================
 -- Tests de sécurité (Row Level Security) — À NE PAS lancer sur la base de production.
 -- Lancés automatiquement par la CI (.github/workflows/ci.yml) sur un Postgres jetable :
---   psql -f supabase/tests/supabase-stub.sql, puis les 6 fichiers SQL, puis ce fichier.
+--   psql -f supabase/tests/supabase-stub.sql, puis les 7 fichiers SQL, puis ce fichier.
 -- Chaque vérification qui échoue arrête le script avec un message explicite.
 -- =====================================================================
 \set ON_ERROR_STOP 1
@@ -40,6 +40,10 @@ select pg_temp.must_fail($q$update public.profiles set pseudo = 'a b' where id =
 -- ---------- Comptes B, C, D ----------
 set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000b';
 insert into public.profiles (id, pseudo, share, stats) values (auth.uid(), 'bob', false, '{"level":9}');
+update public.profiles set avatar = 'data:image/jpeg;base64,Qk9C' where id = auth.uid();
+select pg_temp.must_fail($q$update public.profiles set avatar = 'data:image/svg+xml;base64,PHN2Zz4=' where id = auth.uid()$q$, 'photo SVG (peut contenir du script)');
+select pg_temp.must_fail($q$update public.profiles set avatar = 'javascript:alert(1)' where id = auth.uid()$q$, 'photo qui n''est pas une image');
+select pg_temp.must_fail(format($q$update public.profiles set avatar = 'data:image/jpeg;base64,%s' where id = auth.uid()$q$, repeat('A', 40000)), 'photo trop lourde (> 40 000 caractères)');
 select pg_temp.check((select count(*) from public.apex_data) = 0, 'B ne voit pas les données de A');
 select pg_temp.check((select count(*) from public.profiles) = 1, 'B ne voit que son propre profil');
 set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000c';
@@ -57,6 +61,7 @@ select pg_temp.check((select count(*) from public.search_profiles('%')) = 0, 'le
 reset role;
 set role anon; set request.jwt.claim.sub = '';
 select pg_temp.must_fail($q$select * from public.search_profiles('al')$q$, 'recherche sans être connecté');
+select pg_temp.must_fail($q$select * from public.friend_avatars()$q$, 'photos des amis sans être connecté');
 select pg_temp.check((select count(*) from public.apex_data) = 0 and (select count(*) from public.profiles) = 0, 'un visiteur anonyme ne voit aucune donnée');
 
 -- ---------- Amis ----------
@@ -68,6 +73,7 @@ select pg_temp.must_fail($q$insert into public.friendships (requester, addressee
 update public.friendships set status = 'accepted';
 select pg_temp.check((select status from public.friendships limit 1) = 'pending', 'A ne peut pas accepter sa propre demande');
 select pg_temp.check((select stats from public.friends_overview() limit 1) is null, 'pas de stats tant que la demande est en attente');
+select pg_temp.check((select count(*) from public.friend_avatars()) = 0, 'pas de photo tant que la demande est en attente');
 
 set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000b';
 select pg_temp.must_fail($q$insert into public.friendships (requester, addressee) values (auth.uid(), '00000000-0000-0000-0000-00000000000a')$q$, 'doublon de demande dans l''autre sens');
@@ -78,8 +84,14 @@ select pg_temp.check((select incoming and stats->>'level' = '5' and pseudo = 'al
 
 set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000a';
 select pg_temp.check((select not incoming and stats is null and pseudo = 'bob' from public.friends_overview()), 'A ne voit pas les stats de B (non partagées)');
+select pg_temp.check((select avatar = 'data:image/jpeg;base64,Qk9C' from public.friend_avatars() where user_id = '00000000-0000-0000-0000-00000000000b'), 'A (ami accepté) voit la photo de B');
+update public.profiles set avatar = null where id = '00000000-0000-0000-0000-00000000000b';
+reset role;
+select pg_temp.check((select avatar from public.profiles where pseudo = 'bob') is not null, 'A ne peut pas effacer la photo de B');
+set role authenticated; set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000a';
 set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000c';
 select pg_temp.check((select count(*) from public.friendships) = 0 and (select count(*) from public.friends_overview()) = 0, 'C ne voit pas l''amitié A-B');
+select pg_temp.check((select count(*) from public.friend_avatars()) = 0, 'C (pas ami) ne voit aucune photo');
 
 -- ---------- Défis ----------
 set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000a';

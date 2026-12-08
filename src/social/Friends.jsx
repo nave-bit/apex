@@ -1,6 +1,6 @@
 // Extrait de src/App.jsx (découpage automatique — logique inchangée).
 import { ChatThreads, ChatSheet, cleanThread, cleanMessage } from "./Chat.jsx";
-import { METRICS, challengeScore, chatMissing, cleanPseudo, cleanPublicStats, dayKey, socialApi, socialErr } from "./api.js";
+import { METRICS, challengeScore, chatMissing, cleanPseudo, cleanPublicStats, dayKey, loadFriendAvatars, socialApi, socialErr } from "./api.js";
 import { useState, useEffect, useRef, useMemo } from "react";
 import { Seg } from "../components/Nav.jsx";
 import { EXERCISES, EX_BY_KEY, MUSCLES } from "../data/exercises.jsx";
@@ -44,9 +44,10 @@ export function FriendsHub({ account, profile, setProfile, myStats, flash, goTo,
   const load = async (a = api) => {
     if (!a) return;
     try {
-      const [me, rawRows, rawChallenges] = await Promise.all([a.myProfile(), a.overview(), a.challenges()]);
+      const [me, rawRows, rawChallenges, avatars] = await Promise.all([a.myProfile(), a.overview(), a.challenges(), loadFriendAvatars(a)]);
       // Données venant d'autres comptes : on ne garde que des types attendus.
-      const rows = (Array.isArray(rawRows) ? rawRows : []).map((r) => ({ ...r, pseudo: String(r?.pseudo ?? "").slice(0, 30), stats: cleanPublicStats(r?.stats) }));
+      const rows = (Array.isArray(rawRows) ? rawRows : []).map((r) => ({ ...r, pseudo: String(r?.pseudo ?? "").slice(0, 30), stats: cleanPublicStats(r?.stats),
+        avatar: r?.status === "accepted" ? avatars[String(r?.other_id || "")] || null : null }));
       const challenges = (Array.isArray(rawChallenges) ? rawChallenges : []).map((c) => ({ ...c, title: c?.title == null ? c?.title : String(c.title).slice(0, 80),
         people: (Array.isArray(c?.people) ? c.people : []).map((p) => ({ ...p, pseudo: String(p?.pseudo ?? "").slice(0, 30), stats: cleanPublicStats(p?.stats) })) }));
       setState({ loading: false, me, rows, challenges, error: null });

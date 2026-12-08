@@ -22,7 +22,7 @@ import { Home, Journal, ProfilHub } from "./screens/Home.jsx";
 import { SeancesHub } from "./screens/Ranks.jsx";
 import { buildPublicStats, socialApi } from "./social/api.js";
 import { KEYFRAMES, S } from "./styles.js";
-import { ProfilePic, applyTheme } from "./theme/themes.jsx";
+import { ProfilePic, applyTheme, avatarThumb } from "./theme/themes.jsx";
 import { isWarmup, workSetCount } from "./lib/setTypes.js";
 
 /* ------------------- Écrans chargés à la demande (lazy) -------------------
@@ -401,6 +401,23 @@ function AppMain() {
     }, 3000);
     return () => clearTimeout(t);
   }, [account?.id, myStats, profile?.publicPseudo, profile?.shareStats]);
+  // Photo de profil visible par les amis (chat) : on publie une miniature quand elle change.
+  useEffect(() => {
+    if (!account?.id || !consentOk || !profile?.publicPseudo) return;
+    let alive = true;
+    const t = setTimeout(async () => {
+      try {
+        const thumb = profile.avatar ? await avatarThumb(profile.avatar) : null;
+        const key = `apex_avatar_pub_${account.id}`, sig = thumb ? `${thumb.length}:${thumb.slice(-48)}` : "none";
+        let last = null; try { last = localStorage.getItem(key); } catch {}
+        if (!alive || last === sig) return;
+        const a = await socialApi(); if (!a?.saveAvatar) return;
+        await a.saveAvatar(thumb);
+        try { localStorage.setItem(key, sig); } catch {}
+      } catch (e) { console.warn("APEX photo de profil :", e?.message); } // ex. avatars.sql pas encore lancé : on réessaiera
+    }, 2000);
+    return () => { alive = false; clearTimeout(t); };
+  }, [account?.id, consentOk, profile?.publicPseudo, profile?.avatar]);
   // Pastille de l'onglet Amis : demandes reçues + invitations à des défis.
   useEffect(() => {
     if (!account?.id || !consentOk) { setSocialCount(0); return; }
