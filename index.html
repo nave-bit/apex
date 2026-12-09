@@ -2,7 +2,7 @@
 <html lang="fr">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, maximum-scale=1.0, user-scalable=no" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#f5f6fa" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -13,7 +13,31 @@
     <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
     <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
     <meta name="mobile-web-app-capable" content="yes" />
-    <title>APEX — Mesure de physique</title>
+    <title>APEX — Appli de musculation gratuite : suivi de séances et rangs par muscle</title>
+    <meta name="description" content="APEX est une application de musculation gratuite : suis tes séances, tes records et ta progression, et obtiens un rang par muscle de Bronze à Challenger. Fonctionne hors-ligne, sans compte." />
+    <link rel="canonical" href="https://apex-gymrank.vercel.app/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="APEX" />
+    <meta property="og:title" content="APEX — Appli de musculation et rangs par muscle" />
+    <meta property="og:description" content="Suis tes séances de musculation et obtiens un rang par muscle, de Bronze à Challenger. Gratuit, hors-ligne." />
+    <meta property="og:url" content="https://apex-gymrank.vercel.app/" />
+    <meta property="og:image" content="https://apex-gymrank.vercel.app/icon-512.png" />
+    <meta property="og:locale" content="fr_FR" />
+    <meta name="twitter:card" content="summary" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "WebApplication",
+        "name": "APEX",
+        "alternateName": "APEX Musculation",
+        "url": "https://apex-gymrank.vercel.app/",
+        "applicationCategory": "HealthApplication",
+        "operatingSystem": "Web, iOS, Android",
+        "inLanguage": "fr",
+        "description": "Application de musculation et de sport : suivi de séances, records, rangs par muscle de Bronze à Challenger, cardio, callisthénie, nutrition, fonctionne hors-ligne.",
+        "offers": { "@type": "Offer", "price": "0", "priceCurrency": "EUR" }
+      }
+    </script>
     <style>
       html, body { margin: 0; padding: 0; background: #f5f6fa; overscroll-behavior: none; }
       * { -webkit-tap-highlight-color: transparent; }
@@ -21,7 +45,30 @@
   </head>
   
   <body>
-    <div id="root"></div>
+    <!-- Contenu lu par Google et affiché sans JavaScript ; React le remplace au démarrage (createRoot). -->
+    <div id="root">
+      <main style="font-family: system-ui, sans-serif; max-width: 640px; margin: 40px auto; padding: 0 20px; color: #111">
+        <h1>APEX — l'appli de musculation qui te donne un rang par muscle</h1>
+        <p>
+          APEX est une application de sport gratuite pour suivre tes séances de musculation, tes records et ta
+          progression. Chaque exercice et chaque muscle reçoit un rang, de Bronze à Challenger, selon ta force et ton
+          poids de corps.
+        </p>
+        <h2>Fonctionnalités</h2>
+        <ul>
+          <li>Suivi de séances avec minuteur de repos, séries d'échauffement et dégressives</li>
+          <li>Séances préconstruites et import depuis une vidéo YouTube</li>
+          <li>Rangs par exercice, par muscle et rang global</li>
+          <li>Statistiques, calendrier, mensurations, objectifs et bilans</li>
+          <li>Cardio, callisthénie et nutrition (calories et macros)</li>
+          <li>Amis, classements, défis et chat</li>
+          <li>Fonctionne hors-ligne à la salle, sans compte obligatoire</li>
+          <li>Import de tes séances depuis Hevy (CSV)</li>
+        </ul>
+        <p>Installe APEX sur ton téléphone depuis le navigateur : c'est une application web (PWA).</p>
+        <p><a href="/confidentialite.html">Politique de confidentialité</a></p>
+      </main>
+    </div>
     <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>

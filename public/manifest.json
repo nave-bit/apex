@@ -1,7 +1,7 @@
 {
   "name": "APEX",
   "short_name": "APEX",
-  "description": "Suivi de musculation et rangs par muscle",
+  "description": "Appli de musculation gratuite : suivi de séances, records et rangs par muscle de Bronze à Challenger",
   "lang": "fr",
   "start_url": "/",
   "scope": "/",
