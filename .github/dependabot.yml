@@ -10,9 +10,15 @@ updates:
     groups:
       dev-tools:
         dependency-type: development
+        update-types: [minor, patch]
       production:
         dependency-type: production
         update-types: [minor, patch]
+    # Les versions majeures (ex. React 18 -> 19, Vite 6 -> 7) cassent l'installation
+    # quand elles arrivent séparément : elles se font à la main, toutes ensemble.
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: github-actions
     directory: /
     schedule:
