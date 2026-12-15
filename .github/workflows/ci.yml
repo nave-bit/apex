@@ -19,7 +19,7 @@ jobs:
     name: Lint, tests et build
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v4
         with:
           node-version-file: .nvmrc
@@ -58,7 +58,7 @@ jobs:
       PGPASSWORD: postgres
       PGDATABASE: postgres
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Imitation de Supabase (rôles, auth.uid)
         run: psql -v ON_ERROR_STOP=1 -q -f supabase/tests/supabase-stub.sql
       - name: Schéma (dans l'ordre du README)
