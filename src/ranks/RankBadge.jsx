@@ -21,6 +21,7 @@ export function computeRankState(lifts, history, bw, ctx) {
   const levels = [];
   const acc = {}; MUSCLES.forEach((m) => (acc[m.key] = { sum: 0, w: 0 }));
   EXERCISES.forEach((ex) => {
+    if (ex.custom) return; // exo perso : ne compte pas dans les rangs
     const rec = lifts?.[ex.key]; if (!rec?.best1RM || !bw) return;
     const sc = perfToScore(ex, rec.best1RM, bw);
     levels.push({ exKey: ex.key, name: ex.name, primary: ex.primary, tierIdx: scoreToRank(sc).tierIdx, score: sc });

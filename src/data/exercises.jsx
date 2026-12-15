@@ -65,6 +65,7 @@ export const LOAD_TYPES = {
   machine: { label: "Machine", short: "Machine", color: "#ea580c" },
   poulie:  { label: "Poulie", short: "Poulie", color: "#7c3aed" },
   pdc:     { label: "Poids du corps", short: "PDC", color: "#16a34a" },
+  autre:   { label: "Autre", short: "Autre", color: "#64748b" },
 };
 /* Variante choisie par l'utilisateur pour chaque exercice ({ exKey: "machine" }).
    Rempli par AppMain à chaque rendu depuis apex_exvariants. */
@@ -146,8 +147,67 @@ function installExercises(rows) {
   Object.keys(ALIAS_INDEX).forEach((k) => delete ALIAS_INDEX[k]);
   EXERCISES.forEach((e) => { EX_BY_KEY[e.key] = e; });
   EXERCISES.forEach((e) => { ALIAS_INDEX[e.name.toLowerCase()] = e.key; (e.aliases || []).forEach((al) => (ALIAS_INDEX[al] = e.key)); });
-  return EXERCISES.length;
+  const n = EXERCISES.length;
+  installCustomExercises(_customList, true); // les exos perso restent après un rechargement de la base
+  return n;
 }
+
+/* ----------------------- EXERCICES PERSONNELS --------------------------
+   Créés par l'utilisateur (apex_customex, synchronisés avec le compte).
+   - Ils sont dans EXERCISES / EX_BY_KEY (séances, historique, records, XP…)
+     avec custom: true, mais ne sont JAMAIS classés (pas de rang, pas de
+     classement entre amis) : rankTop() renvoie 0 pour eux.
+   - Pour être classé, l'exo est proposé à l'admin. S'il est validé, l'admin
+     l'ajoute à la table « exercises » AVEC LA MÊME CLÉ : la version officielle
+     (avec son niveau Challenger) remplace alors l'exo perso, et l'historique
+     de l'utilisateur devient classé automatiquement. */
+export const CUSTOM_PREFIX = "perso_";
+export const CUSTOM_KEY_RE = /^perso_[a-z0-9]{6,24}$/;
+let _customList = [];
+const LOAD_ICONS = { libre: "🏋️", machine: "⚙️", poulie: "🪢", pdc: "🤸", autre: "●" };
+// Répartition du travail : muscle principal 70 %, le reste partagé entre les secondaires.
+export function customMuscles(primary, secondary = []) {
+  const sec = [...new Set(secondary)].filter((m) => MUSCLE_KEYS.has(m) && m !== primary).slice(0, 4);
+  if (!sec.length) return { [primary]: 1 };
+  const each = Math.round((0.3 / sec.length) * 100) / 100;
+  return { [primary]: 0.7, ...Object.fromEntries(sec.map((m) => [m, each])) };
+}
+/* Fiche enregistrée -> objet exercice (valeurs vérifiées). null si invalide. */
+export function customToExercise(c) {
+  if (!isPlainObj(c) || c.deleted || !CUSTOM_KEY_RE.test(c.key || "") || !MUSCLE_KEYS.has(c.muscle)) return null;
+  const name = strOr(c.name, null, 80); if (!name) return null;
+  const loadType = LOAD_TYPES[c.loadType] ? c.loadType : "autre";
+  const ex = {
+    key: c.key, name: name.trim(), icon: LOAD_ICONS[loadType], primary: c.muscle,
+    muscles: customMuscles(c.muscle, strList(c.secondary, 4)),
+    bw: loadType === "pdc", perHand: loadType === "libre" && c.perHand === true,
+    loadType, custom: true, archived: c.archived === true,
+    yt: yt(name), aliases: [name.trim().toLowerCase()],
+    tips: strOr(c.notes, "", 1000).split("\n").map((t) => t.trim()).filter(Boolean).slice(0, 8),
+    zone: null,
+  };
+  if (c.isTime === true) ex.isTime = true;
+  const eq = strOr(c.equipment, null, 60); if (eq) ex.equipment = eq;
+  return ex;
+}
+/* Ajoute les exos perso au catalogue (en tête de liste). Les exos archivés restent
+   dans EX_BY_KEY (l'historique les affiche) mais ne sont plus proposés.
+   Un exo perso validé (même clé présente dans la base officielle) est ignoré. */
+export function installCustomExercises(list, force = false) {
+  if (!force && list === _customList) return;
+  _customList = Array.isArray(list) ? list : [];
+  for (let i = EXERCISES.length - 1; i >= 0; i--) if (EXERCISES[i].custom) EXERCISES.splice(i, 1);
+  Object.keys(EX_BY_KEY).forEach((k) => { if (EX_BY_KEY[k].custom) delete EX_BY_KEY[k]; });
+  const add = [];
+  _customList.forEach((c) => {
+    const ex = customToExercise(c);
+    if (!ex || EX_BY_KEY[ex.key]) return;
+    EX_BY_KEY[ex.key] = ex;
+    if (!ex.archived) add.push(ex);
+  });
+  EXERCISES.unshift(...add);
+}
+export const isCustomEx = (exOrKey) => !!(typeof exOrKey === "string" ? EX_BY_KEY[exOrKey]?.custom : exOrKey?.custom);
 const EXDB_COLS = "key,muscle,name,icon,elite_ratio,bodyweight,per_hand,muscles,equipment,aliases,tips,yt_query,is_time,elite_seconds,extended,zone,sort_order";
 const EXDB_COLS_V2 = EXDB_COLS + ",load_type,variants"; // colonnes ajoutées par supabase/exercises.sql (sections 4 et 5)
 async function fetchExercisesFromSupabase() {

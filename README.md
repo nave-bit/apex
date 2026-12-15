@@ -73,9 +73,30 @@ Supabase → SQL Editor → New query, **dans cet ordre** :
 4. `chat-images.sql` : photos dans le chat
 5. `ranks.sql` : rangs
 6. `avatars.sql` : photo de profil visible par les amis (chat)
-7. `rgpd.sql` : suppression du compte par l'utilisateur
+7. `exercise-suggestions.sql` : exercices perso proposés à l'admin pour devenir classés
+8. `rgpd.sql` : suppression du compte par l'utilisateur
 
 Tous les fichiers sont rejouables. Pour une base **déjà en production**, lire d'abord l'en-tête de
+
+### Valider un exercice proposé (admin)
+
+Les utilisateurs peuvent créer leurs propres exercices. Ils ne sont **jamais classés** tant que l'admin ne
+les a pas validés. Les propositions arrivent dans la table `exercise_suggestions` (ou par e-mail pour les
+utilisateurs sans compte). Dans Supabase → SQL Editor :
+
+```sql
+-- Propositions en attente
+select id, name, muscle, payload, created_at from public.exercise_suggestions where status = 'pending';
+
+-- Valider : niveau Challenger en × poids de corps (ou p_elite_seconds => 240 si chronométré)
+select public.approve_exercise_suggestion('<id>', p_elite_ratio => 1.2);
+
+-- Refuser (la note est montrée à l'utilisateur)
+select public.reject_exercise_suggestion('<id>', 'Existe déjà : Hip thrust');
+```
+
+Validé, l'exercice est ajouté à `exercises` avec la même clé : il devient officiel pour tout le monde et
+l'historique de son créateur compte pour ses rangs.
 `core.sql`.
 
 **Sécurité** : la clé publique est visible par tous. La seule vraie protection est la **Row Level

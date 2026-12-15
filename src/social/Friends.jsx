@@ -281,7 +281,7 @@ function CompareSheet({ me, friend, onClose, onRemove, onMessage }) {
 function Leaderboard({ me, friends, onCompare, goAmis }) {
   const [mode, setMode] = useState("general"); const [muscle, setMuscle] = useState("pecs"); const [exKey, setExKey] = useState("");
   const people = [me, ...friends.filter((f) => f.stats)];
-  const exOptions = useMemo(() => { const c = {}; people.forEach((p) => Object.keys(p.stats?.ex || {}).forEach((k) => { if (EX_BY_KEY[k]) c[k] = (c[k] || 0) + 1; })); return Object.entries(c).sort((a, b) => b[1] - a[1]).map(([k]) => k); }, [friends, me]);
+  const exOptions = useMemo(() => { const c = {}; people.forEach((p) => Object.keys(p.stats?.ex || {}).forEach((k) => { if (EX_BY_KEY[k] && !EX_BY_KEY[k].custom) c[k] = (c[k] || 0) + 1; })); return Object.entries(c).sort((a, b) => b[1] - a[1]).map(([k]) => k); }, [friends, me]);
   const ek = exKey || exOptions[0] || "";
   const val = (p) => mode === "general" ? p.stats?.overall || 0 : mode === "muscle" ? p.stats?.mus?.[muscle] || 0 : p.stats?.ex?.[ek]?.s || 0;
   const ranked = people.map((p) => ({ p, v: val(p) })).sort((a, b) => b.v - a.v);
@@ -409,7 +409,7 @@ function ChallengeCreate({ friends, onClose, onCreate }) {
   const [s0, e0] = ranges[period];
   const monthName = now.toLocaleDateString("fr-FR", { month: "long" });
   const autoTitle = metric === "e1rm" ? `Meilleur 1RM — ${EX_BY_KEY[exKey]?.name || ""}` : `${METRICS[metric].label.replace("Le plus de", "Le plus de")} ${period === "month" ? `en ${monthName}` : period === "week" ? "cette semaine" : ""}`.trim();
-  const mainEx = useMemo(() => EXERCISES.filter((e) => !e.extra && !String(e.key).startsWith("fr_") && !e.isTime), []);
+  const mainEx = useMemo(() => EXERCISES.filter((e) => !e.extra && !e.custom && !String(e.key).startsWith("fr_") && !e.isTime), []);
   const ok = inv.length > 0 && e0 >= s0;
   return (
     <div style={S.overlay} onClick={onClose}>

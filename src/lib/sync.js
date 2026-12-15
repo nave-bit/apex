@@ -5,7 +5,7 @@ import { getSupabase } from "./supabase.js";
 
 /* ----------------------- SYNCHRO CLOUD (apex_data) -------------------- */
 // Clés localStorage synchronisées (doit rester aligné avec K + apex_measures).
-const SYNC_KEYS = ["apex_profile","apex_lifts","apex_routines","apex_history","apex_prs","apex_xp","apex_cardio","apex_onboarded","apex_measures","apex_exphotos","apex_exvids","apex_gyms","apex_lifetime","apex_goals","apex_ranks","apex_exvariants","apex_food","apex_myfoods"];
+const SYNC_KEYS = ["apex_profile","apex_lifts","apex_routines","apex_history","apex_prs","apex_xp","apex_cardio","apex_onboarded","apex_measures","apex_exphotos","apex_exvids","apex_gyms","apex_lifetime","apex_goals","apex_ranks","apex_exvariants","apex_food","apex_myfoods","apex_customex"];
 
 const LOCAL_TS_KEY = "apex_updated_at"; // horodatage (ms) de la dernière modif locale
 
@@ -111,7 +111,7 @@ export function mergeBundles(localB, cloudB, cloudNewer) {
   const out = {};
   for (const k of SYNC_KEYS) {
     const lv = localB[k], cv = cloudB[k];
-    if (k === "apex_routines" || k === "apex_history" || k === "apex_cardio" || k === "apex_measures" || k === "apex_gyms" || k === "apex_goals" || k === "apex_food" || k === "apex_myfoods") {
+    if (k === "apex_routines" || k === "apex_history" || k === "apex_cardio" || k === "apex_measures" || k === "apex_gyms" || k === "apex_goals" || k === "apex_food" || k === "apex_myfoods" || k === "apex_customex") {
       out[k] = unionBy(lv, cv, cloudNewer);
     } else if (k === "apex_lifts" || k === "apex_prs" || k === "apex_xp" || k === "apex_exphotos" || k === "apex_exvids" || k === "apex_exvariants") {
       out[k] = mergeObj(lv, cv);

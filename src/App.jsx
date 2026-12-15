@@ -4,7 +4,9 @@ import RankProgressPage from "./ranks/RankProgressPage.jsx";
 import { ApexWordmark, SplashScreen } from "./components/Logo.jsx";
 import { BottomNav } from "./components/Nav.jsx";
 import { ExoCtx, GymPicker, Toast, computeExStats } from "./components/widgets.jsx";
-import { EXERCISES, EX_BY_KEY, MUSCLES, refreshExercises, syncVariantChoice } from "./data/exercises.jsx";
+import { EXERCISES, EX_BY_KEY, MUSCLES, installCustomExercises, refreshExercises, syncVariantChoice } from "./data/exercises.jsx";
+import { CustomExerciseSheet } from "./screens/CustomExercise.jsx";
+import { applySuggestionStatuses, fetchMySuggestionStatuses } from "./lib/exSuggest.js";
 import { TIERS, scoreToRank } from "./data/tiers.js";
 import { hasConsent } from "./lib/consent.js";
 import { bestPerfOf, fmt1RM, rankTop, scoreToRatio, setPerf, setValid, uid } from "./lib/helpers.jsx";
@@ -122,6 +124,22 @@ function AppMain() {
   const [exVariants, setExVariants] = useState(() => store.get(K.exvariants, {}));
   useEffect(() => store.set(K.exvariants, exVariants), [exVariants]);
   syncVariantChoice(exVariants);
+  // Exercices créés par l'utilisateur (jamais classés tant qu'ils ne sont pas validés par l'admin)
+  const [customEx, setCustomEx] = useState(() => { const v = store.get(K.customex, []); return Array.isArray(v) ? v : []; });
+  useEffect(() => store.set(K.customex, customEx), [customEx]);
+  installCustomExercises(customEx);
+  const [exEditor, setExEditor] = useState(null); // { initial, onCreated }
+  const openExEditor = (initial = {}, onCreated = null) => setExEditor({ initial, onCreated });
+  const editCustomEx = (key) => { const c = customEx.find((x) => x.key === key); if (c) openExEditor(c); };
+  const saveCustomEx = (rec, opts = {}) => {
+    const next = customEx.some((x) => x.key === rec.key) ? customEx.map((x) => (x.key === rec.key ? rec : x)) : [rec, ...customEx];
+    setCustomEx(next);
+    installCustomExercises(next); // tout de suite : l'exo peut être ajouté à la séance dans la foulée
+    if (opts.keepOpen) return;
+    const cb = exEditor?.onCreated; setExEditor(null);
+    if (cb) cb(rec.key);
+  };
+  const archiveCustomEx = (key, archived = true) => setCustomEx((prev) => prev.map((x) => (x.key === key ? { ...x, archived, updatedAt: Date.now() } : x)));
   const setExVariant = (exKey, type) => setExVariants((p) => ({ ...p, [exKey]: type }));
   const setExVid = (exKey, videoId) => setExVids((p) => { const n = { ...p }; if (videoId) n[exKey] = videoId; else delete n[exKey]; return n; });
   // Salles de sport : [{ id, name, createdAt, lastUsed }]
@@ -156,6 +174,13 @@ function AppMain() {
     socialApi().then((a) => a && a.myProfile()).then((me) => { if (!dead) setNeedPseudo(!me?.pseudo); }).catch(() => {});
     return () => { dead = true; };
   }, [account?.id, consentOk, syncStatus, onboarded]);
+  // Statut des exercices perso proposés à l'admin (en attente / validé / refusé).
+  useEffect(() => {
+    if (!account?.id || !consentOk || syncStatus !== "done" || !customEx.some((c) => c.suggestion)) return;
+    let dead = false;
+    fetchMySuggestionStatuses().then((st) => { if (!dead && st) setCustomEx((prev) => applySuggestionStatuses(prev, st)); });
+    return () => { dead = true; };
+  }, [account?.id, consentOk, syncStatus]);
   useEffect(() => {
     let unsub = null, alive = true;
     const t = setTimeout(() => alive && setAuthState((s) => (s === "checking" ? "off" : s)), 7000); // hors-ligne : on n'attend pas
@@ -272,7 +297,7 @@ function AppMain() {
       if (client) cloudSync.push(client, account.id);
     }, 1200);
     return () => clearTimeout(t);
-  }, [account?.id, profile, lifts, prs, routines, history, cardio, xpRaw, onboarded, gyms, lifetimePeak, goals, foodLog, myFoods]);
+  }, [account?.id, profile, lifts, prs, routines, history, cardio, xpRaw, onboarded, gyms, lifetimePeak, goals, foodLog, myFoods, customEx]);
 
   // Mode hors-ligne : enregistre le service worker dès le démarrage (met l'appli en cache).
   useEffect(() => { getSW(); }, []);
@@ -372,7 +397,7 @@ function AppMain() {
   useEffect(() => { if (ranks) store.set(K.ranks, ranks); }, [ranks]);
   const rankCtxArgs = () => ({ exercises: EX_BY_KEY, now: Date.now() });
   const rankStateFrom = (liftsArg, historyArg) => computeRankState(liftsArg, historyArg, bw, rankCtxArgs());
-  const rankData = useMemo(() => rankStateFrom(lifts, history), [lifts, history, bw, EXERCISES.length, exVariants]);
+  const rankData = useMemo(() => rankStateFrom(lifts, history), [lifts, history, bw, EXERCISES.length, exVariants, customEx]);
   const muscleScores = rankData.muscleScores;
   const overall = rankData.score;
   // Migration unique (ancien système ou défis) : l'ancien rang est gardé pour mémoire.
@@ -577,7 +602,7 @@ function AppMain() {
     });
     const afterOverall = after.score;
     const exos = session.exercises.map((se) => {
-      const ex = EX_BY_KEY[se.key]; if (!ex) return null;
+      const ex = EX_BY_KEY[se.key]; if (!ex || ex.custom) return null; // exo perso : pas de progression de rang
       const sessBest = bestPerfOf(ex, se.sets, bw);
       if (!sessBest) return null;
       return { key: se.key, before: before1RM[se.key] || 0, after: newLifts[se.key]?.best1RM || 0, sessBest };
@@ -599,6 +624,11 @@ function AppMain() {
     if (Array.isArray(data.sessions)) setHistory(data.sessions.filter((s) => isPlainObj(s) && Array.isArray(s.exercises)).slice(0, 5000));
     if (Array.isArray(data.cardio)) setCardio(data.cardio.filter(isPlainObj));
     if (isPlainObj(data.xp)) setXpRaw(data.xp);
+    if (Array.isArray(data.custom_exercises)) {
+      const next = [...customEx];
+      data.custom_exercises.filter((c) => isPlainObj(c) && typeof c.key === "string").forEach((c) => { if (!next.some((x) => x.key === c.key)) next.push({ ...c, id: c.key }); });
+      setCustomEx(next); installCustomExercises(next);
+    }
     flash("Sauvegarde importée ✓");
   };
   const importHevy = (sessions) => {
@@ -655,7 +685,7 @@ function AppMain() {
       backgroundSize: "cover", backgroundPosition: "center center", backgroundAttachment: "fixed", backgroundRepeat: "no-repeat",
     } : S.app}>
       <RankCtx.Provider value={rankCtxValue}>
-      <ExoCtx.Provider value={{ lifts, prs, bw, exStats, exVariants, setExVariant }}>
+      <ExoCtx.Provider value={{ lifts, prs, bw, exStats, exVariants, setExVariant, openExEditor, editCustomEx, archiveCustomEx, saveCustomEx, customEx }}>
       <style>{KEYFRAMES}</style>
       <Toast msg={toast} />
       <header style={S.header}>
@@ -731,7 +761,7 @@ function AppMain() {
         {tab === "profil" && <ProfilHub sub={profilSub} setSub={setProfilSub} profile={profile} setProfile={setProfile}
           muscleScores={muscleScores} bw={bw} overall={overall} levelInfo={levelInfo} flash={flash} history={history} prs={prs} lifts={lifts}
           account={account} setAccount={setAccount} onResetOnboarding={() => { setOnboarded(false); }}
-          dataTabProps={{ profile, routines, lifts, prs, history, cardio, xp: xpRaw, onImportBackup: importBackup, onImportHevy: importHevy, onImportRoutine: importRoutine, flash,
+          dataTabProps={{ profile, routines, lifts, prs, history, cardio, xp: xpRaw, customEx, onImportBackup: importBackup, onImportHevy: importHevy, onImportRoutine: importRoutine, flash,
             onClearHistory: () => setHistory([]), onDeleteSession: deleteSession, onUpdateSession: updateSession, onAnomalyOk: confirmAnomaly, gyms }} />}
         </Suspense>
       </main>
@@ -768,6 +798,9 @@ function AppMain() {
       )}
       <Suspense fallback={null}>{celebration && <Celebration data={celebration} onClose={() => { setCelebration(null); goTo("journal", "historique"); }} />}</Suspense>
       <footer style={S.footer}>Données sur ton appareil. Pense à exporter une sauvegarde (Profil › Réglages).</footer>
+      {exEditor && <CustomExerciseSheet initial={exEditor.initial} profile={profile} account={account} flash={flash}
+        onSave={saveCustomEx} onClose={() => setExEditor(null)}
+        onUseExisting={(key) => { const cb = exEditor.onCreated; setExEditor(null); if (cb) cb(key); else setExoDetail(key); }} />}
       </ExoCtx.Provider>
       </RankCtx.Provider>
     </div>

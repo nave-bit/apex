@@ -55,7 +55,7 @@ export function muscleEligibility(muscle, counts, ctx = {}) {
   const needSes = o.MIN_SESSIONS_PER_EXERCISE ?? S.MIN_SESSIONS_PER_EXERCISE;
   const share = o.MIN_MUSCLE_SHARE ?? S.MIN_MUSCLE_SHARE;
   const perExercise = Object.entries(counts)
-    .filter(([k]) => (EX[k]?.muscles?.[muscle] || 0) >= share)
+    .filter(([k]) => !EX[k]?.custom && (EX[k]?.muscles?.[muscle] || 0) >= share)
     .map(([k, n]) => ({ exKey: k, name: EX[k]?.name || k, sessions: n }))
     .sort((a, b) => b.sessions - a.sessions);
   const qualified = perExercise.filter((e) => e.sessions >= needSes).length;

@@ -3,6 +3,23 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Les versions suivent
 [SemVer](https://semver.org/lang/fr/) : MAJEUR.MINEUR.CORRECTIF.
 
+## [Non publié — exercices perso]
+
+### Ajouté
+- **Créer ses propres exercices**, depuis Exos (bouton « ＋ Créer »), depuis l'éditeur de séance ou pendant
+  une séance (il est ajouté directement) : nom, muscle principal, jusqu'à 4 muscles secondaires (répartition
+  70 / 30 %), type de charge (poids libre, machine, poulie, poids du corps, autre), charge par main,
+  charge × répétitions ou durée, matériel et conseils. Un exercice officiel au même nom est signalé.
+- Les exercices perso sont suivis (records, progression, XP, objectifs) mais **jamais classés** : ils ne comptent
+  ni pour les rangs muscle et global ni dans les classements et défis entre amis.
+- **Proposition à l'admin** : avec un compte, la fiche est envoyée dans `exercise_suggestions`
+  (`supabase/exercise-suggestions.sql`), sans compte par e-mail. L'admin la valide ou la refuse depuis le
+  SQL Editor ; validée, elle devient officielle avec la même clé et l'historique devient classé.
+  L'état (en attente, validé, refusé + note) s'affiche sur la fiche de l'exercice.
+- Section « Mes exercices » dans le catalogue, modification et archivage. Les exos perso sont synchronisés
+  (`apex_customex`) et inclus dans la sauvegarde.
+- 7 tests unitaires et 12 vérifications SQL (RLS et validation admin).
+
 ## [Non publié]
 
 ### Ajouté

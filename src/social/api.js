@@ -19,14 +19,14 @@ export function buildPublicStats({ history, lifts, bw, levelInfo, overall, muscl
   history.forEach((s) => {
     const t = +new Date(s.date); if (t < since) return; const k = dayKey(t);
     const d = days[k] || (days[k] = [0, 0, 0]); d[1] += 1;
-    (s.exercises || []).forEach((se) => { const ex = EX_BY_KEY[se.key]; if (!ex) return;
+    (s.exercises || []).forEach((se) => { const ex = EX_BY_KEY[se.key]; if (!ex || ex.custom) return; // exos perso : jamais publiés
       se.sets.forEach((st) => { if (!setValid(ex, st)) return; d[2] += 1; const load = isPD(ex, st) ? (bw || 0) + (Number(st.weight) || 0) : Number(st.weight) || 0; d[0] += Math.round(load * (Number(st.reps) || 0)); });
       const b = bestPerfOf(ex, se.sets, bw); if (b > 0) { const arr = exd[se.key] || (exd[se.key] = {}); arr[k] = Math.max(arr[k] || 0, Math.round(b * 10) / 10); }
     });
   });
   const ex = {};
   Object.entries(lifts).forEach(([key, rec]) => {
-    const e = EX_BY_KEY[key]; if (!e || !rec?.best1RM) return;
+    const e = EX_BY_KEY[key]; if (!e || e.custom || !rec?.best1RM) return;
     const st = exStats[key];
     ex[key] = { s: Math.round(perfToScore(e, rec.best1RM, bw) * 1000) / 1000, b: Math.round(rec.best1RM * 10) / 10,
       ...(st?.maxW ? { w: st.maxW.weight, r: st.maxW.reps } : {}), ...(st?.maxS ? { t: st.maxS } : {}) };
@@ -43,13 +43,13 @@ export function cleanPublicStats(st) {
   const numMap = (o, keyOk, max) => { const out = {}; if (isPlainObj(o)) for (const [k, v] of Object.entries(o).slice(0, 500)) if (!BAD_KEYS.has(k) && keyOk(k)) out[k] = num(v, max); return out; };
   const ex = {};
   if (isPlainObj(st.ex)) for (const [k, v] of Object.entries(st.ex).slice(0, 500)) {
-    if (!EX_BY_KEY[k] || !isPlainObj(v)) continue;
+    if (!EX_BY_KEY[k] || EX_BY_KEY[k].custom || !isPlainObj(v)) continue;
     ex[k] = { s: num(v.s, 100), b: num(v.b, 2000), ...(v.w != null ? { w: num(v.w, 2000), r: num(v.r, 1000) } : {}), ...(v.t != null ? { t: num(v.t, 1e5) } : {}) };
   }
   const days = {};
   if (isPlainObj(st.days)) for (const [k, v] of Object.entries(st.days).slice(0, 400)) if (DAY.test(k) && Array.isArray(v)) days[k] = [num(v[0], 1e8), num(v[1], 100), num(v[2], 1e4)];
   const exd = {};
-  if (isPlainObj(st.exd)) for (const [k, v] of Object.entries(st.exd).slice(0, 500)) if (EX_BY_KEY[k]) exd[k] = numMap(v, (d) => DAY.test(d), 2000);
+  if (isPlainObj(st.exd)) for (const [k, v] of Object.entries(st.exd).slice(0, 500)) if (EX_BY_KEY[k] && !EX_BY_KEY[k].custom) exd[k] = numMap(v, (d) => DAY.test(d), 2000);
   return { v: 1, level: Math.round(num(st.level, 1000)), overall: num(st.overall, 100), mus: numMap(st.mus, (k) => MUSCLES.some((m) => m.key === k), 100),
     ex, days, exd, n: Math.round(num(st.n, 1e6)), at: num(st.at, 1e14) };
 }

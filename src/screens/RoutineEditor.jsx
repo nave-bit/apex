@@ -1,8 +1,8 @@
 // Extrait de src/App.jsx (découpage automatique — logique inchangée).
-import React, { useState, useEffect, useMemo, useRef } from "react";
+import React, { useContext, useState, useEffect, useMemo, useRef } from "react";
 import { YtEmbed } from "../components/YtEmbed.jsx";
 import { ExoThumb, MuscleIcon } from "../components/ui.jsx";
-import { ExoPR, ExoRankBar } from "../components/widgets.jsx";
+import { CustomTag, ExoCtx, ExoPR, ExoRankBar } from "../components/widgets.jsx";
 import { EXERCISES, EX_BY_KEY, MUSCLES, VariantPicker, exVariantOf, muscleLabel, parseYtId, yt, ytEmbed, ytWatch, zoneOf } from "../data/exercises.jsx";
 import { fmtTime, isPD, setValid, suggestNext, uid } from "../lib/helpers.jsx";
 import { safeYtId } from "../lib/security.js";
@@ -17,6 +17,9 @@ export function RoutineEditor({ routine, onSave, onCancel, exPhotos, onSetPhoto 
   const [picker, setPicker] = useState(false);
   const [pSearch, setPSearch] = useState("");
   const [pMuscle, setPMuscle] = useState(null);
+  const exoCtx = useContext(ExoCtx);
+  // Crée un exo perso puis l'ajoute directement à la séance.
+  const createEx = () => exoCtx?.openExEditor?.({ name: pSearch.trim(), muscle: pMuscle || "" }, (key) => { setExercises((prev) => (prev.some((e) => e.key === key) ? prev : [...prev, { key, sets: 3, targetReps: 8, rest: 90 }])); setPicker(false); setPSearch(""); });
   const toggle = (key) => setExercises((prev) => prev.some((e) => e.key === key) ? prev.filter((e) => e.key !== key) : [...prev, { key, sets: 3, targetReps: 8, rest: 90 }]);
   const isSel = (key) => exercises.some((e) => e.key === key);
   const pq = pSearch.trim().toLowerCase();
@@ -47,6 +50,7 @@ export function RoutineEditor({ routine, onSave, onCancel, exPhotos, onSetPhoto 
         {picker && (
           <div style={{ marginTop: 10 }}>
             <input value={pSearch} onChange={(e) => setPSearch(e.target.value)} placeholder="🔍 Rechercher un exercice…" style={S.input} />
+            {exoCtx?.openExEditor && <button type="button" onClick={createEx} style={{ ...S.btnGhost, width: "100%", marginTop: 8, borderStyle: "dashed", fontWeight: 700 }}>＋ Créer un exercice{pSearch.trim() ? ` « ${pSearch.trim()} »` : ""}</button>}
             <div className="apx-chips" style={S.chipScroll}>
               {MUSCLES.map((m) => <button key={m.key} onClick={() => setPMuscle(pMuscle === m.key ? null : m.key)} style={{ ...S.chipBtn, ...(pMuscle === m.key ? S.chipBtnOn : {}) }}>{m.label}</button>)}
             </div>
@@ -58,6 +62,7 @@ export function RoutineEditor({ routine, onSave, onCancel, exPhotos, onSetPhoto 
                     <div key={ex.key} onClick={() => toggle(ex.key)} style={{ ...S.pickRow, ...(isSel(ex.key) ? S.pickRowOn : {}) }}>
                       <MuscleIcon muscles={ex.muscles} size={32} />
                       <span style={{ flex: 1, fontWeight: 600, fontSize: 13.5 }}>{ex.name}</span>
+                      {ex.custom && <CustomTag ex={ex} compact />}
                       <span style={{ fontSize: 18, color: isSel(ex.key) ? "var(--accent,#e0245e)" : "var(--muted-2,#3a3f4a)", fontWeight: 800 }}>{isSel(ex.key) ? "✓" : "+"}</span>
                     </div>
                   ))}
@@ -144,6 +149,7 @@ export function SessionLogger({ session, onChange, lastSessionSets, prs, muscleS
   const [addOpen, setAddOpen] = useState(false);       // picker "+ Ajouter un exercice"
   const [addSearch, setAddSearch] = useState("");
   const [addMuscle, setAddMuscle] = useState(null);
+  const exoCtx = useContext(ExoCtx);
   const [showRoutineVid, setShowRoutineVid] = useState(false); // vidéo de la séance (routine importée de YouTube)
   const [elapsed, setElapsed] = useState(0);            // chrono séance
   // Repos basé sur une heure de fin : reste juste même si l'écran se verrouille.
@@ -513,6 +519,10 @@ export function SessionLogger({ session, onChange, lastSessionSets, prs, muscleS
                 <button style={{ ...S.btnGhost, padding: "4px 10px", fontSize: 12 }} onClick={() => { setAddOpen(false); setAddSearch(""); setAddMuscle(null); }}>Fermer</button>
               </div>
               <input value={addSearch} onChange={(e) => setAddSearch(e.target.value)} placeholder="🔍 Rechercher un exercice…" style={S.input} autoFocus />
+              {exoCtx?.openExEditor && <button type="button" style={{ ...S.btnGhost, width: "100%", marginTop: 8, borderStyle: "dashed", fontWeight: 700 }}
+                onClick={() => exoCtx.openExEditor({ name: addSearch.trim(), muscle: addMuscle || "" }, (key) => { if (!data.some((d) => d.key === key)) addExercise(key); setAddOpen(false); setAddSearch(""); setAddMuscle(null); })}>
+                ＋ Créer un exercice{addSearch.trim() ? ` « ${addSearch.trim()} »` : ""}
+              </button>}
               <div className="apx-chips" style={S.chipScroll}>
                 {MUSCLES.map((m) => <button key={m.key} onClick={() => setAddMuscle(addMuscle === m.key ? null : m.key)} style={{ ...S.chipBtn, ...(addMuscle === m.key ? S.chipBtnOn : {}) }}>{m.label}</button>)}
               </div>

@@ -1,7 +1,7 @@
 -- =====================================================================
 -- Tests de sécurité (Row Level Security) — À NE PAS lancer sur la base de production.
 -- Lancés automatiquement par la CI (.github/workflows/ci.yml) sur un Postgres jetable :
---   psql -f supabase/tests/supabase-stub.sql, puis les 7 fichiers SQL, puis ce fichier.
+--   psql -f supabase/tests/supabase-stub.sql, puis les 8 fichiers SQL, puis ce fichier.
 -- Chaque vérification qui échoue arrête le script avec un message explicite.
 -- =====================================================================
 \set ON_ERROR_STOP 1
@@ -135,11 +135,36 @@ select pg_temp.must_fail($q$insert into public.messages (sender, receiver, body)
 select pg_temp.check((select count(*) from public.chat_threads()) = 1, 'A voit sa conversation avec B');
 select pg_temp.check((select stats is null from public.challenge_people(1) where pseudo = 'bob'), 'A ne voit pas les stats non partagées de B dans le défi');
 
+-- ---------- Exercices proposés à l'admin ----------
+set role authenticated; set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000a';
+insert into public.exercise_suggestions (ex_key, name, muscle, payload) values ('perso_abc123', 'Hip thrust machine', 'fessiers', '{"loadType":"machine","muscles":{"fessiers":0.7,"ischios":0.3},"tips":["Serrer les fessiers en haut"]}');
+select pg_temp.check((select user_id = auth.uid() from public.exercise_suggestions where ex_key = 'perso_abc123'), 'suggestion enregistrée au nom de A');
+select pg_temp.must_fail($q$insert into public.exercise_suggestions (ex_key, name, muscle, status) values ('perso_abc999', 'Triche', 'pecs', 'approved')$q$, 'envoyer une suggestion déjà « validée »');
+select pg_temp.must_fail($q$insert into public.exercise_suggestions (user_id, ex_key, name, muscle) values ('00000000-0000-0000-0000-00000000000b', 'perso_abc998', 'Pirate', 'pecs')$q$, 'proposer au nom d''un autre');
+select pg_temp.must_fail($q$insert into public.exercise_suggestions (ex_key, name, muscle) values ('fr_dc', 'Clé officielle', 'pecs')$q$, 'utiliser une clé d''exercice officiel');
+select pg_temp.must_fail($q$update public.exercise_suggestions set status = 'approved' where ex_key = 'perso_abc123'$q$, 'valider sa propre suggestion');
+update public.exercise_suggestions set name = 'Hip thrust (machine)' where ex_key = 'perso_abc123';
+select pg_temp.check((select status = 'pending' and name = 'Hip thrust (machine)' from public.exercise_suggestions where ex_key = 'perso_abc123'), 'A peut corriger sa suggestion en attente');
+select pg_temp.must_fail($q$select public.approve_exercise_suggestion((select id from public.exercise_suggestions limit 1), 1.0)$q$, 'valider depuis l''appli (réservé à l''admin)');
+select pg_temp.must_fail($q$select public.reject_exercise_suggestion((select id from public.exercise_suggestions limit 1), 'non')$q$, 'refuser depuis l''appli (réservé à l''admin)');
+set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000b';
+select pg_temp.check((select count(*) from public.exercise_suggestions) = 0, 'B ne voit pas les suggestions de A');
+reset role;
+select public.approve_exercise_suggestion((select id from public.exercise_suggestions where ex_key = 'perso_abc123'), p_elite_ratio => 1.5, p_note => 'Merci');
+select pg_temp.check((select elite_ratio = 1.5 and load_type = 'machine' and muscles->>'ischios' = '0.3' and active from public.exercises where key = 'perso_abc123'), 'l''admin valide : exercice officiel créé avec la même clé');
+select pg_temp.check((select status = 'approved' and admin_note = 'Merci' from public.exercise_suggestions where ex_key = 'perso_abc123'), 'suggestion marquée validée');
+set role anon;
+select pg_temp.check((select count(*) from public.exercises where key = 'perso_abc123') = 1, 'l''exercice validé est visible par tous');
+reset role;
+delete from public.exercises where key = 'perso_abc123';
+set role authenticated; set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000a';
+
 -- ---------- Suppression de compte (RGPD) ----------
 select public.delete_my_account();
 reset role;
 select pg_temp.check(not exists (select 1 from auth.users where email = 'a@test'), 'compte A supprimé');
 select pg_temp.check((select count(*) from public.friendships) = 0 and (select count(*) from public.messages) = 0
-  and (select count(*) from public.challenges where title = 'Volume de juin') = 0 and (select count(*) from public.apex_data) = 0, 'données de A effacées partout');
+  and (select count(*) from public.challenges where title = 'Volume de juin') = 0 and (select count(*) from public.apex_data) = 0
+  and (select count(*) from public.exercise_suggestions) = 0, 'données de A effacées partout');
 
 \echo '✅ Tous les tests de sécurité SQL sont passés.'

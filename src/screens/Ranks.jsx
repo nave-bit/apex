@@ -4,7 +4,7 @@ import { RankSummary } from "../ranks/RankProgressPage.jsx";
 import { rankImg, rankImgFilter } from "../assets/rankImages.js";
 import { Seg } from "../components/Nav.jsx";
 import { ExoThumb } from "../components/ui.jsx";
-import { ExoPR, ExoRankBar } from "../components/widgets.jsx";
+import { CustomTag, ExoCtx, ExoPR, ExoRankBar } from "../components/widgets.jsx";
 import { EXERCISES, LOAD_TYPES, LoadTag, MUSCLES, exAllowedTypes, matchExercise, muscleLabel } from "../data/exercises.jsx";
 import { TIERS, scoreToRank } from "../data/tiers.js";
 import { fmt1RM, perfToScore, rankProgress, setPerf } from "../lib/helpers.jsx";
@@ -106,6 +106,8 @@ export function ExoByMuscle({ lifts, prs, bw, exoCount, exPhotos, onSetPhoto, on
   const tierCounts = useMemo(() => { const c = TIERS.map(() => 0); EXERCISES.forEach((e) => { const t = tierOf(e); if (t != null) c[t]++; }); return c; }, [lifts, bw, exVariants]);
   const toggleTier = (i) => setTierFilter(tierFilter.includes(i) ? tierFilter.filter((x) => x !== i) : [...tierFilter, i]);
   const q = search.trim().toLowerCase();
+  const exoCtx = useContext(ExoCtx);
+  const myCustom = EXERCISES.filter((e) => e.custom);
 
   // mode recherche/filtre : liste plate de résultats
   const searching = q.length > 0 || filterMuscles.length > 0 || tierFilter.length > 0 || filterLoad.length > 0;
@@ -134,10 +136,10 @@ export function ExoByMuscle({ lifts, prs, bw, exoCount, exPhotos, onSetPhoto, on
             {rec?.best1RM ? <ExoPR exKey={ex.key} showBadge={false} />
               : <span style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 11.5, fontWeight: 700, padding: "3px 9px", borderRadius: 20,
                                background: "color-mix(in srgb, var(--accent,#e0245e) 10%, transparent)", color: "var(--accent,#e0245e)" }}>
-                  ＋ Fais une série pour le classer</span>}</div>
-          {rec?.best1RM ? <RankBadge score={score} size={40} muscleKey={ex.primary} /> : <UnrankedBadge size={42} />}
+                  ＋ {ex.custom ? "Fais une série pour suivre tes records" : "Fais une série pour le classer"}</span>}</div>
+          {ex.custom ? <CustomTag ex={ex} /> : rec?.best1RM ? <RankBadge score={score} size={40} muscleKey={ex.primary} /> : <UnrankedBadge size={42} />}
         </div>
-        {rec?.best1RM ? <ExoRankBar exKey={ex.key} style={{ marginTop: 10 }} /> : null}
+        {rec?.best1RM && !ex.custom ? <ExoRankBar exKey={ex.key} style={{ marginTop: 10 }} /> : null}
       </div>
     );
   };
@@ -146,7 +148,11 @@ export function ExoByMuscle({ lifts, prs, bw, exoCount, exPhotos, onSetPhoto, on
     <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 12 }}>
       {/* recherche + filtres */}
       <section style={S.card}>
-        <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="🔍 Rechercher un exercice…" style={S.input} />
+        <div style={{ display: "flex", gap: 8 }}>
+          <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="🔍 Rechercher un exercice…" style={S.input} />
+          {exoCtx?.openExEditor && <button type="button" onClick={() => exoCtx.openExEditor({ name: search.trim(), muscle: filterMuscles.length === 1 ? filterMuscles[0] : "" }, (key) => onOpen && onOpen(key))}
+            style={{ ...S.btnPrimary, flexShrink: 0, padding: "0 14px", whiteSpace: "nowrap" }} aria-label="Créer un exercice">＋ Créer</button>}
+        </div>
         <div className="apx-chips" style={S.chipScroll}>
           {MUSCLES.map((m) => (
             <button key={m.key} onClick={() => toggleFilter(m.key)} style={{ ...S.chipBtn, ...(filterMuscles.includes(m.key) ? S.chipBtnOn : {}) }}>{m.label}</button>
@@ -175,6 +181,15 @@ export function ExoByMuscle({ lifts, prs, bw, exoCount, exPhotos, onSetPhoto, on
         <div style={{ fontSize: 11, opacity: 0.45, marginTop: 8 }}>{EXERCISES.length} exercices disponibles{searching ? ` · ${results.length} résultat(s)` : ""}</div>
       </section>
 
+      {!searching && myCustom.length > 0 && (
+        <div style={S.card}>
+          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <div style={{ ...S.muscleDot, background: "#64748b", boxShadow: "none" }} />
+            <div style={{ flex: 1 }}><div style={{ fontWeight: 800, fontSize: 16 }}>Mes exercices</div><div style={{ fontSize: 11.5, opacity: 0.5 }}>{myCustom.length} créé{myCustom.length > 1 ? "s" : ""} · non classés tant qu'ils ne sont pas validés</div></div>
+          </div>
+          <div style={{ marginTop: 12, display: "grid", gap: 8 }}>{myCustom.map(renderExoCard)}</div>
+        </div>
+      )}
       {searching ? (
         <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 8 }}>
           {results.length === 0 ? <div style={{ ...S.card, textAlign: "center", opacity: 0.5, padding: 24 }}>Aucun exercice trouvé.</div> : results.map(renderExoCard)}
@@ -182,7 +197,7 @@ export function ExoByMuscle({ lifts, prs, bw, exoCount, exPhotos, onSetPhoto, on
       ) : (
       <>
       {MUSCLES.map((m) => {
-        const list = EXERCISES.filter((e) => e.primary === m.key);
+        const list = EXERCISES.filter((e) => e.primary === m.key && !e.custom);
         if (!list.length) return null;
         const isMuscleOpen = openMuscle === m.key;
         const doneCount = list.filter((e) => lifts[e.key]?.best1RM).length;
@@ -219,7 +234,7 @@ export function ExoForm({ ex, bw, onSave }) {
           <Field label="Temps tenu (s)" value={secs} onChange={setSecs} placeholder="ex. 90" />
           <button style={{ ...S.btnPrimary, opacity: preview ? 1 : 0.4 }} disabled={!preview} onClick={() => { onSave(preview, 0, 0); setSecs(""); }}>Valider</button>
         </div>
-        {preview > 0 && <div style={S.previewBox}>Rang estimé : <b style={{ color: scoreToRank(score).tier.glow }}>{scoreToRank(score).tier.label} {scoreToRank(score).sub}</b></div>}
+        {preview > 0 && !ex.custom && <div style={S.previewBox}>Rang estimé : <b style={{ color: scoreToRank(score).tier.glow }}>{scoreToRank(score).tier.label} {scoreToRank(score).sub}</b></div>}
       </div>
     );
   }
@@ -233,7 +248,7 @@ export function ExoForm({ ex, bw, onSave }) {
         <Field label="Répétitions" value={reps} onChange={setReps} placeholder="ex. 5" />
         <button style={{ ...S.btnPrimary, opacity: e1rm ? 1 : 0.4 }} disabled={!e1rm} onClick={() => { onSave(e1rm, Number(weight), Number(reps)); setWeight(""); setReps(""); }}>Valider</button>
       </div>
-      {e1rm > 0 && <div style={S.previewBox}>1RM estimé : <b>{fmt1RM(ex, e1rm)}</b> · Rang : <b style={{ color: scoreToRank(score).tier.glow }}>{scoreToRank(score).tier.label} {scoreToRank(score).sub}</b>{pdOn && <span style={{ opacity: 0.5 }}> (corps {bw} + {weight || 0})</span>}</div>}
+      {e1rm > 0 && <div style={S.previewBox}>1RM estimé : <b>{fmt1RM(ex, e1rm)}</b>{ex.custom ? <span style={{ opacity: 0.6 }}> · exo perso, non classé</span> : <> · Rang : <b style={{ color: scoreToRank(score).tier.glow }}>{scoreToRank(score).tier.label} {scoreToRank(score).sub}</b></>}{pdOn && <span style={{ opacity: 0.5 }}> (corps {bw} + {weight || 0})</span>}</div>}
     </div>
   );
 }

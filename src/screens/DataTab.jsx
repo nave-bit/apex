@@ -6,11 +6,11 @@ import { MAX_IMPORT_BYTES, csvCell, isPlainObj, sanitizeJson } from "../lib/secu
 import { S } from "../styles.js";
 import { isDrop, isWarmup } from "../lib/setTypes.js";
 
-export function DataTab({ profile, routines, lifts, prs, history, cardio, xp, onImportBackup, onImportHevy, onImportRoutine, flash }) {
+export function DataTab({ profile, routines, lifts, prs, history, cardio, xp, customEx = [], onImportBackup, onImportHevy, onImportRoutine, flash }) {
   const fileBackup = useRef(); const fileHevy = useRef(); const fileRoutine = useRef();
   const [hevyReport, setHevyReport] = useState(null);
 
-  const exportBackup = () => download("apex-sauvegarde.json", JSON.stringify({ schema: "apex.v3", exported_at: new Date().toISOString(), profile, routines, best_lifts: lifts, prs, sessions: history, cardio, xp }, null, 2), "application/json");
+  const exportBackup = () => download("apex-sauvegarde.json", JSON.stringify({ schema: "apex.v3", exported_at: new Date().toISOString(), profile, routines, best_lifts: lifts, prs, sessions: history, cardio, xp, custom_exercises: customEx }, null, 2), "application/json");
   const exportCSV = () => {
     const rows = [["session_id", "date", "seance", "exercice", "muscle", "serie", "type_serie", "poids_kg", "reps", "secondes", "e1rm_kg", "poids_du_corps", "salle"]];
     history.forEach((s) => s.exercises.forEach((ex) => { const meta = EX_BY_KEY[ex.key];

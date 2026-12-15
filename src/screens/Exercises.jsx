@@ -1,9 +1,10 @@
 // Extrait de src/App.jsx (découpage automatique — logique inchangée).
-import { useState } from "react";
+import { useContext, useState } from "react";
 import { Seg } from "../components/Nav.jsx";
 import { ExoThumb } from "../components/ui.jsx";
-import { ExoRankBar, ProgressChart } from "../components/widgets.jsx";
-import { EXERCISES, EX_BY_KEY, LoadTag, MUSCLES, VariantPicker, muscleLabel, zoneOf } from "../data/exercises.jsx";
+import { ExoCtx, ExoRankBar, ProgressChart } from "../components/widgets.jsx";
+import { SUGGESTION_STATUS, sendExerciseSuggestion, suggestionMailto } from "../lib/exSuggest.js";
+import { EXERCISES, EX_BY_KEY, LOAD_TYPES, LoadTag, MUSCLES, VariantPicker, muscleLabel, zoneOf } from "../data/exercises.jsx";
 import { fmt1RM, fmtLoad, fmtSet, perfToScore, rankProgress, setPerf, setValid } from "../lib/helpers.jsx";
 import { fmtKg, goalStatus } from "../lib/training.jsx";
 import { RankBadge } from "../ranks/RankBadge.jsx";
@@ -16,7 +17,7 @@ import { setLabel } from "../lib/setTypes.js";
 /* ------------------------------ SUGGESTION ------------------------------ */
 /* Envoie une suggestion par e-mail : ouvre l'application mail de l'appareil avec le message prêt
    (l'appli n'a pas de serveur d'envoi). Adresse et copie du message en secours. */
-const SUGGESTION_EMAIL = "apexgymrank@gmail.com";
+import { SUGGESTION_EMAIL } from "../lib/exSuggest.js";
 export function SuggestionTab({ profile, account, flash }) {
   const [kind, setKind] = useState("idee");
   const [text, setText] = useState("");
@@ -147,6 +148,7 @@ export function ExoDetail({ exKey, history, lifts, prs, bw, exStats, anomalies, 
         </div>
 
         <ExoRankBar exKey={exKey} />
+        {ex.custom && <CustomExoActions ex={ex} flash={flash} />}
 
         {stagnation[exKey] && (() => { const sg = stagnation[exKey]; return (
           <div style={{ ...S.stagBox, marginTop: 10 }}>📉 <b>Pas de record depuis {sg.weeks} semaines.</b> {sg.variants.length ? <>Essaie une variante : <b>{sg.variants.join(" ou ")}</b>. </> : null}{sg.deload ? <>Ou fais une semaine allégée à ~{fmtKg(sg.deload)} kg × 8 (−10 %) pour relancer.</> : null}</div>); })()}
@@ -231,6 +233,40 @@ export function ExoDetail({ exKey, history, lifts, prs, bw, exStats, anomalies, 
           </div></div>
         {ex.tips && <div style={{ marginTop: 14 }}><div style={S.miniLabel}>Conseils de forme</div><ul style={S.tipList}>{ex.tips.map((t, i) => <li key={i} style={S.tipItem}>{t}</li>)}</ul></div>}
         {ex.yt && <a href={ex.yt} target="_blank" rel="noopener noreferrer" style={{ ...S.btnGhost, display: "block", textAlign: "center", textDecoration: "none", marginTop: 12, color: "#ff5c8a" }}>▶ Voir la technique sur YouTube</a>}
+      </div>
+    </div>
+  );
+}
+
+/* Fiche d'un exo perso : état de la proposition, modifier, proposer, archiver. */
+function CustomExoActions({ ex, flash }) {
+  const ctx = useContext(ExoCtx);
+  const [busy, setBusy] = useState(false);
+  const rec = (ctx?.customEx || []).find((c) => c.key === ex.key);
+  if (!rec) return null;
+  const st = rec.suggestion?.status;
+  const meta = SUGGESTION_STATUS[st];
+  const canPropose = !st || st === "mail";
+  const propose = async () => {
+    setBusy(true);
+    const res = await sendExerciseSuggestion(rec, ex);
+    setBusy(false);
+    if (res.ok) { ctx.saveCustomEx?.({ ...rec, suggestion: { status: "pending", at: Date.now() } }); flash && flash("Proposé à l'admin ✓"); }
+    else window.location.href = suggestionMailto(rec, ex, { pseudo: "", muscleLabel, loadLabel: LOAD_TYPES[ex.loadType]?.label || "Autre" });
+  };
+  return (
+    <div style={{ marginTop: 10 }}>
+      {meta && (
+        <div style={{ fontSize: 12.5, fontWeight: 700, color: meta.color }}>
+          {meta.icon} {meta.label}{rec.suggestion?.note ? <span style={{ fontWeight: 500, opacity: 0.85 }}> — « {rec.suggestion.note} »</span> : null}
+        </div>
+      )}
+      <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 8 }}>
+        <button type="button" style={S.btnGhost} onClick={() => ctx.editCustomEx(ex.key)}>✏️ Modifier</button>
+        {canPropose && <button type="button" style={S.btnGhost} disabled={busy} onClick={propose}>{busy ? "Envoi…" : "🏅 Proposer pour le classement"}</button>}
+        {ex.archived ? <button type="button" style={S.btnGhost} onClick={() => { ctx.archiveCustomEx(ex.key, false); flash && flash("Exercice restauré ✓"); }}>Restaurer</button> :
+        <button type="button" style={{ ...S.btnGhost, color: "#ff6b6b" }}
+          onClick={() => { if (confirm(`Archiver « ${ex.name} » ? Il ne sera plus proposé, mais ton historique est gardé.`)) { ctx.archiveCustomEx(ex.key); flash && flash("Exercice archivé"); } }}>Archiver</button>}
       </div>
     </div>
   );

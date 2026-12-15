@@ -4,6 +4,7 @@ import { EX_BY_KEY } from "../data/exercises.jsx";
 import { fmtLoad, isPD, perfToScore, rankProgress, rankRequirement, setValid } from "../lib/helpers.jsx";
 import { RankBadge } from "../ranks/RankBadge.jsx";
 import { S } from "../styles.js";
+import { SUGGESTION_STATUS } from "../lib/exSuggest.js";
 
 /* ===================== RECORDS & BARRE DE RANG PAR EXO ================= */
 export const ExoCtx = createContext(null);
@@ -24,6 +25,17 @@ export function computeExStats(history) {
   }));
   return out;
 }
+/* Étiquette d'un exercice perso (à la place de l'emblème de rang) + état de la proposition. */
+export function CustomTag({ ex, compact = false }) {
+  const ctx = useContext(ExoCtx);
+  const st = SUGGESTION_STATUS[(ctx?.customEx || []).find((c) => c.key === ex?.key)?.suggestion?.status];
+  return (
+    <span title={st ? st.label : "Exercice perso, non classé"} style={{ display: "inline-flex", alignItems: "center", gap: 4, flexShrink: 0, fontSize: compact ? 10 : 11, fontWeight: 800,
+      padding: compact ? "2px 7px" : "4px 9px", borderRadius: 20, color: "#64748b", border: "1.5px solid color-mix(in srgb, #64748b 45%, transparent)" }}>
+      PERSO{st ? <span aria-hidden="true">{st.icon}</span> : null}
+    </span>
+  );
+}
 /* Logo du rang + PR en poids (× reps) + PR en reps (@ poids). Affiché sur tous les exos. */
 export function ExoPR({ exKey, badge = 34, showBadge = true, style }) {
   const ctx = useContext(ExoCtx); const ex = EX_BY_KEY[exKey];
@@ -42,7 +54,7 @@ export function ExoPR({ exKey, badge = 34, showBadge = true, style }) {
   }
   return (
     <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0, ...style }}>
-      {showBadge && <RankBadge score={score} size={badge} locked={!best} muscleKey={ex.primary} />}
+      {showBadge && (ex.custom ? <CustomTag ex={ex} compact /> : <RankBadge score={score} size={badge} locked={!best} muscleKey={ex.primary} />)}
       <div style={{ display: "flex", flexWrap: "wrap", gap: 4, minWidth: 0 }}>
         {chips.length ? chips : <span style={{ ...S.prChip, opacity: 0.6 }}>Pas encore de PR</span>}
       </div>
@@ -53,6 +65,11 @@ export function ExoPR({ exKey, badge = 34, showBadge = true, style }) {
 export function ExoRankBar({ exKey, best1RM, style }) {
   const ctx = useContext(ExoCtx); const ex = EX_BY_KEY[exKey];
   if (!ex) return null;
+  if (ex.custom) return (
+    <div style={{ ...S.rankBarBox, ...style, fontSize: 12, lineHeight: 1.45 }}>
+      <b>Exercice perso · non classé.</b> <span style={{ opacity: 0.7 }}>Tes perfs sont suivies mais ne comptent pas pour les rangs tant que l'admin ne l'a pas validé.</span>
+    </div>
+  );
   const bw = ctx?.bw || 0;
   const best = best1RM != null ? best1RM : (ctx?.lifts?.[exKey]?.best1RM || 0);
   const score = best ? perfToScore(ex, best, bw) : 0;

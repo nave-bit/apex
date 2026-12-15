@@ -102,7 +102,7 @@ export async function cancelRestNotif() {
 const STAG_WINDOW = 35 * 864e5;
 function similarExercises(ex, n = 2) {
   const sim = (a, b) => Object.keys({ ...a.muscles, ...b.muscles }).reduce((acc, k) => acc + Math.min(a.muscles[k] || 0, b.muscles[k] || 0), 0);
-  return EXERCISES.filter((e) => e.key !== ex.key && e.primary === ex.primary && !e.isTime && !!e.bw === !!ex.bw && !e.extra && !String(e.key).startsWith("fr_"))
+  return EXERCISES.filter((e) => e.key !== ex.key && !e.custom && e.primary === ex.primary && !e.isTime && !!e.bw === !!ex.bw && !e.extra && !String(e.key).startsWith("fr_"))
     .map((e) => ({ e, s: sim(ex, e) })).sort((a, b) => b.s - a.s).slice(0, n).map((x) => x.e);
 }
 export function computeStagnation(history, bw, now = Date.now()) {

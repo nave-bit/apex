@@ -24,6 +24,7 @@ function effBw(bw) {
 }
 /* Performance (unités de setPerf) qui vaut le score 1 (sommet) pour cet exo et ce poids. */
 export function rankTop(ex, bw) {
+  if (!ex || ex.custom) return 0; // exo perso : jamais classé (voir installCustomExercises)
   if (ex.isTime) return ex.eliteSeconds;
   if (!bw) return 0;
   const e = effBw(bw);
@@ -123,7 +124,7 @@ function rankTable(ex, bw) {
   });
 }
 export function RankScale({ bw }) {
-  const main = useMemo(() => EXERCISES.filter((e) => !e.extra && !String(e.key).startsWith("fr_")), []);
+  const main = useMemo(() => EXERCISES.filter((e) => !e.extra && !e.custom && !String(e.key).startsWith("fr_")), []);
   const [key, setKey] = useState("bench");
   const ex = EX_BY_KEY[key] || main[0];
   return (
