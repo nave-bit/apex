@@ -1,12 +1,11 @@
-import vikImg from "../../vik le gros bg.png";
-
 /* ------------------ JOURNAL ALIMENTAIRE (ce que j'ai mangé) ------------------
    Saisie des aliments par repas, totaux du jour et ce qu'il reste à manger
    par rapport aux cibles calculées dans Nutrition (computeMacros). */
 import { useMemo, useState } from "react";
-import { FOODS, MEALS, dayKey, entriesOf, normalize, nutrientsFor, recentFoods, remaining, searchFoods, shiftDay, sumEntries } from "../data/foods.js";
+import { FOODS, MEALS, cardioKcalOn, dayKey, entriesOf, needsProfileCheck, normalize, nutrientsFor, recentFoods, remaining, searchFoods, shiftDay, sumEntries } from "../data/foods.js";
 import { uid } from "../lib/helpers.jsx";
 import { S } from "../styles.js";
+import { DayCoach, ProfileCheck } from "./NutritionCoach.jsx";
 
 const COLORS = { kcal: "#ff5c8a", p: "#e0245e", c: "#27a3a3", f: "#c9a227" };
 const inner = { background: "var(--inner,#0e1218)", borderRadius: 12, padding: "10px 12px" };
@@ -160,22 +159,29 @@ function AddFood({ meal, foodLog, myFoods, setMyFoods, onAdd, onClose }) {
   );
 }
 
-export function FoodLog({ macros, foodLog, setFoodLog, myFoods, setMyFoods }) {
+export function FoodLog({ macros: baseMacros, foodLog, setFoodLog, myFoods, setMyFoods, profile, setProfile, cardio, onAddCardio, bw }) {
   const [day, setDay] = useState(() => dayKey());
+  const [checkOpen, setCheckOpen] = useState(false);
   const [adding, setAdding] = useState(null); // clé du repas en cours d'ajout
   const [editing, setEditing] = useState(null); // { id, grams }
   const today = dayKey();
+  // Le cardio du jour augmente le budget (en glucides) : ce qui est brûlé peut être remangé.
+  const burned = cardioKcalOn(cardio, day);
+  const macros = burned > 0 ? { ...baseMacros, kcal: baseMacros.kcal + burned, carbs: baseMacros.carbs + Math.round(burned / 4) } : baseMacros;
   const entries = useMemo(() => entriesOf(foodLog, day), [foodLog, day]);
   const totals = sumEntries(entries);
   const left = remaining(macros, totals);
   const kcalPct = macros.kcal > 0 ? Math.min(100, (totals.kcal / macros.kcal) * 100) : 0;
 
-  const add = (food, grams) => {
+  const add = (food, grams, meal = adding) => {
     const { id: _id, ...snap } = food; // copie de l'aliment : l'entrée reste juste même si l'aliment perso change
-    const entry = { id: uid() + uid(), day, meal: adding, at: Date.now(), grams, food: { ...snap, ref: food.id }, ...nutrientsFor(food, grams) };
+    const entry = { id: uid() + uid(), day, meal, at: Date.now(), grams, food: { ...snap, ref: food.id }, ...nutrientsFor(food, grams) };
     setFoodLog((prev) => [entry, ...(Array.isArray(prev) ? prev : [])]);
     setAdding(null);
+    // Une fois par mois, au moment d'ajouter un aliment : poids & infos toujours à jour ?
+    if (profile && setProfile && needsProfileCheck(profile)) setCheckOpen(true);
   };
+  const logCardio = (a) => onAddCardio && onAddCardio({ type: a.cardio, distance: 0, minutes: a.minutes, kcal: a.kcal, pace: "—", speed: 0, unit: a.cardio === "natation" ? "m" : "km" });
   // Suppression « douce » : l'entrée reste marquée deleted pour que la synchro ne la fasse pas réapparaître.
   const remove = (id) => setFoodLog((prev) => prev.map((e) => (e.id === id ? { id: e.id, day: e.day, deleted: true, at: Date.now() } : e)));
   const saveGrams = () => {
@@ -203,13 +209,6 @@ export function FoodLog({ macros, foodLog, setFoodLog, myFoods, setMyFoods }) {
       </div>
 
       {/* Calories : mangé / cible / reste */}
-
-            {/* Image au-dessus des kcal restantes */}
-      <div style={{ display: "flex", justifyContent: "center", marginTop: 14 }}>
-        <img src="/vik-le-gros-bg.png" alt="Vik" style={{ width: "100%", maxWidth: 360, borderRadius: 16, objectFit: "cover" }} />
-      </div>
-
-
       <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0,1fr))", textAlign: "center", marginTop: 14 }}>
         <div><div style={{ fontWeight: 800, fontSize: 20 }}>{totals.kcal}</div><div style={{ fontSize: 11, opacity: 0.55 }}>mangées</div></div>
         <div><div style={{ fontWeight: 800, fontSize: 26, color: left.kcal < 0 ? "#ff6b6b" : COLORS.kcal }}>{Math.abs(left.kcal)}</div><div style={{ fontSize: 11, opacity: 0.55 }}>{left.kcal < 0 ? "kcal en trop" : "kcal restantes"}</div></div>
@@ -224,6 +223,10 @@ export function FoodLog({ macros, foodLog, setFoodLog, myFoods, setMyFoods }) {
         <MacroBar label="Glucides" eaten={totals.c} target={macros.carbs} unit="g" color={COLORS.c} />
         <MacroBar label="Lipides" eaten={totals.f} target={macros.fat} unit="g" color={COLORS.f} />
       </div>
+      {burned > 0 && <div style={{ fontSize: 11.5, opacity: 0.6, marginTop: 10 }}>🔥 Objectif augmenté de {burned} kcal brûlées en cardio ce jour-là.</div>}
+
+      <DayCoach totals={totals} targets={macros} left={left} bw={bw} isToday={day === today} hasEntries={entries.length > 0}
+                onAddSnack={(food, g) => add(food, g, "collation")} onLogCardio={onAddCardio ? logCardio : null} />
 
       {/* Repas */}
       <div style={{ display: "grid", gap: 10, marginTop: 18 }}>
@@ -270,6 +273,7 @@ export function FoodLog({ macros, foodLog, setFoodLog, myFoods, setMyFoods }) {
       {entries.length === 0 && entriesOf(foodLog, shiftDay(day, -1)).length > 0 && (
         <button type="button" onClick={copyYesterday} style={{ ...smallBtn, width: "100%", marginTop: 10, padding: "9px" }}>Reprendre les repas de la veille</button>
       )}
+      {checkOpen && <ProfileCheck profile={profile} setProfile={setProfile} onClose={() => setCheckOpen(false)} />}
     </section>
   );
 }

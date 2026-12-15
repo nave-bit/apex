@@ -62,3 +62,51 @@ describe("journal alimentaire", () => {
     expect(entriesOf(out, "2026-12-15").length).toBe(2);
   });
 });
+
+import { burnSuggestions, cardioKcalOn, dailySeries, needsProfileCheck, snackSuggestions } from "../src/data/foods.js";
+import { bmrOf, zoneOf } from "../src/data/nutrition.js";
+
+describe("nutrition v2", () => {
+  it("cibles précises avec âge/taille/sexe, sinon estimation au poids", () => {
+    const p = { age: 25, height: 180, sexe: "homme", activity: "modere" };
+    expect(Math.round(bmrOf(80, p))).toBe(1805);
+    expect(computeMacros(80, "maintien", p)).toMatchObject({ kcal: 2800, precise: true });
+    expect(computeMacros(80, "seche", p).kcal).toBe(2380);
+    expect(computeMacros(80, "maintien", { sexe: "autre" })).toMatchObject({ kcal: 2640, precise: false });
+  });
+
+  it("zone ±10 %", () => {
+    expect(zoneOf(1790, 2000)).toBe("bas");
+    expect(zoneOf(2150, 2000)).toBe("zone");
+    expect(zoneOf(2250, 2000)).toBe("haut");
+  });
+
+  it("activités pour brûler un excès (arrondi aux 5 min, au moins l'excès)", () => {
+    const list = burnSuggestions(300, 80);
+    const run = list.find((a) => a.key === "course");
+    expect(run.minutes).toBe(25);
+    for (const a of list) expect(a.kcal).toBeGreaterThanOrEqual(300 * 0.95);
+    expect(burnSuggestions(0, 80)).toEqual([]);
+  });
+
+  it("en-cas : ne dépassent pas ce qui reste et privilégient les protéines manquantes", () => {
+    const targets = { kcal: 2600, protein: 160, carbs: 300, fat: 80 };
+    const s = snackSuggestions({ kcal: 300, p: 60, c: 10, f: 5 }, targets);
+    expect(s.length).toBeGreaterThan(0);
+    for (const x of s) expect(x.kcal).toBeLessThanOrEqual(330);
+    expect(s[0].p).toBeGreaterThanOrEqual(15);
+    expect(snackSuggestions({ kcal: 50, p: 0, c: 0, f: 0 }, targets)).toEqual([]);
+  });
+
+  it("série quotidienne, cardio du jour et contrôle mensuel", () => {
+    const log = [{ id: "a", day: "2026-12-14", kcal: 2000, p: 100, c: 200, f: 60 }, { id: "b", day: "2026-12-15", deleted: true }];
+    const s = dailySeries(log, 3, "2026-12-15");
+    expect(s.map((d) => [d.day, d.logged, d.kcal])).toEqual([["2026-12-13", false, 0], ["2026-12-14", true, 2000], ["2026-12-15", false, 0]]);
+    const noon = new Date(2026, 11, 15, 12).toISOString();
+    expect(cardioKcalOn([{ date: noon, kcal: 250 }, { date: new Date(2026, 11, 14, 12).toISOString(), kcal: 100 }], "2026-12-15")).toBe(250);
+    const now = Date.UTC(2026, 11, 15);
+    expect(needsProfileCheck({}, now)).toBe(true);
+    expect(needsProfileCheck({ nutritionCheckAt: now - 10 * 864e5 }, now)).toBe(false);
+    expect(needsProfileCheck({ nutritionCheckAt: now - 31 * 864e5 }, now)).toBe(true);
+  });
+});

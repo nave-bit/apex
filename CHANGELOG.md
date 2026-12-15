@@ -15,6 +15,22 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Les
   - Synchronisé avec le compte (`apex_food`, `apex_myfoods`) : fusion entre appareils, les suppressions
     ne réapparaissent pas. Le journal garde environ un an d'historique.
 - 6 tests automatisés pour cette fonctionnalité.
+- **Onglet Nutrition** dans la barre du bas (entre Exos et Amis), avec 3 sous-onglets :
+  - **Aujourd'hui** : journal des repas. En cas de **dépassement**, une alerte propose des activités et leur durée
+    pour revenir à l'objectif (marche, course, vélo, natation, corde, circuit), avec « C'est fait ✓ » qui les enregistre
+    dans Cardio. En **manque** (après 16 h, ou un jour passé), elle propose des en-cas qui comblent ce qui manque,
+    protéines en priorité. Le cardio du jour augmente le budget de calories.
+  - **Suivi** : graphique des calories par jour sur 7 ou 30 jours avec la **zone visée (objectif ±10 %)**,
+    jours dans la zone, moyenne, série en cours et moyennes des macros.
+  - **Objectif** : objectif, cibles, infos personnelles, conseils et routines alimentaires.
+- **Calcul des calories plus précis** quand l'âge, la taille et le sexe sont connus (Mifflin-St Jeor × niveau
+  d'activité ± objectif). Sinon, l'ancienne estimation au poids est gardée. Nouveau réglage : niveau d'activité.
+- **Contrôle mensuel** : une fois par mois, en ajoutant un aliment, l'appli demande si le poids, la taille, l'âge,
+  l'activité et l'objectif sont à jour. Un nouveau poids est aussi ajouté au suivi du poids (Profil › Mesures).
+
+### Modifié
+- Nutrition n'est plus dans Profil : elle a son propre onglet.
+- 5 tests automatisés en plus (61 au total).
 
 ## [1.3.0] — 2026-12-08
 

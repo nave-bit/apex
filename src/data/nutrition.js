@@ -2,16 +2,43 @@
 
 
 export const GOALS = {
-  seche: { label: "Sèche", kcalFactor: 28, protein: 2.2, fat: 0.8 },
-  maintien: { label: "Maintien", kcalFactor: 33, protein: 1.8, fat: 1.0 },
-  prise: { label: "Prise de masse", kcalFactor: 39, protein: 2.0, fat: 1.1 },
+  seche: { label: "Sèche", kcalFactor: 28, adjust: -0.15, protein: 2.2, fat: 0.8 },
+  maintien: { label: "Maintien", kcalFactor: 33, adjust: 0, protein: 1.8, fat: 1.0 },
+  prise: { label: "Prise de masse", kcalFactor: 39, adjust: 0.1, protein: 2.0, fat: 1.1 },
 };
-export function computeMacros(bw, goalKey) {
+// Niveau d'activité au quotidien (hors repos complet), multiplie le métabolisme de base.
+export const ACTIVITY = {
+  sedentaire: { label: "Peu actif", hint: "Bureau, 1-2 séances/sem.", factor: 1.4 },
+  modere: { label: "Modéré", hint: "3-4 séances/sem.", factor: 1.55 },
+  actif: { label: "Actif", hint: "5-6 séances/sem. ou métier debout", factor: 1.7 },
+  tresactif: { label: "Très actif", hint: "Sport tous les jours ou métier physique", factor: 1.9 },
+};
+// Zone visée autour de l'objectif calorique : ±10 %.
+export const KCAL_TOLERANCE = 0.1;
+
+/* Métabolisme de base (Mifflin-St Jeor) quand âge, taille et sexe sont connus. */
+export function bmrOf(bw, profile) {
+  const age = Number(profile?.age), height = Number(profile?.height), sexe = profile?.sexe;
+  if (!(age > 10 && age < 100) || !(height > 120 && height < 230) || (sexe !== "homme" && sexe !== "femme")) return null;
+  return 10 * bw + 6.25 * height - 5 * age + (sexe === "homme" ? 5 : -161);
+}
+/* Cibles du jour. Avec âge/taille/sexe : métabolisme × activité ± objectif ;
+   sinon estimation simple au poids de corps (ancienne formule). */
+export function computeMacros(bw, goalKey, profile) {
   const g = GOALS[goalKey] || GOALS.maintien;
-  const kcal = Math.round(bw * g.kcalFactor);
+  const bmr = bmrOf(bw, profile);
+  const act = ACTIVITY[profile?.activity] || ACTIVITY.modere;
+  const kcal = bmr ? Math.round((bmr * act.factor * (1 + g.adjust)) / 10) * 10 : Math.round(bw * g.kcalFactor);
   const protein = Math.round(bw * g.protein), fat = Math.round(bw * g.fat);
   const carbs = Math.max(0, Math.round((kcal - protein * 4 - fat * 9) / 4));
-  return { kcal, protein, carbs, fat };
+  return { kcal, protein, carbs, fat, precise: !!bmr };
+}
+/* Où se situe une journée par rapport à la zone visée. */
+export function zoneOf(kcal, target, tol = KCAL_TOLERANCE) {
+  if (!target) return "zone";
+  if (kcal < target * (1 - tol)) return "bas";
+  if (kcal > target * (1 + tol)) return "haut";
+  return "zone";
 }
 export const MEAL_TIPS = {
   seche: ["Déficit modéré (~300-500 kcal).", "Protéines hautes pour garder le muscle.", "Aliments volumineux et rassasiants.", "Glucides autour de l'entraînement."],

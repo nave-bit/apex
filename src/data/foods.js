@@ -210,3 +210,64 @@ export function pruneLog(log, today = dayKey(), keepDays = 400) {
   const min = shiftDay(today, -keepDays);
   return (Array.isArray(log) ? log : []).filter((e) => e && typeof e.day === "string" && e.day >= min);
 }
+
+/* ------------------------ COACH : DÉPASSEMENT / MANQUE ------------------------ */
+// Calories brûlées en cardio un jour donné (entrées cardio datées en ISO).
+export function cardioKcalOn(cardio, day) {
+  return Math.round((Array.isArray(cardio) ? cardio : []).reduce((a, c) => a + (c && c.date && dayKey(new Date(c.date)) === day ? Number(c.kcal) || 0 : 0), 0));
+}
+
+/* Activités pour brûler un excès : kcal = MET × poids (kg) × heures.
+   cardio = clé du type cardio de l'appli (pour l'enregistrer en un geste). */
+export const BURN_ACTIVITIES = [
+  { key: "marche", label: "Marche rapide", icon: "🚶", met: 5.0, cardio: "marche" },
+  { key: "course", label: "Course (≈ 10 km/h)", icon: "🏃", met: 9.8, cardio: "course" },
+  { key: "velo", label: "Vélo (≈ 20 km/h)", icon: "🚴", met: 8.0, cardio: "velo" },
+  { key: "natation", label: "Natation", icon: "🏊", met: 7.0, cardio: "natation" },
+  { key: "corde", label: "Corde à sauter", icon: "🪢", met: 11.0 },
+  { key: "hiit", label: "Circuit burpees / squats sautés", icon: "🔥", met: 8.0 },
+];
+export function burnSuggestions(excessKcal, bw) {
+  const kg = Number(bw) > 0 ? Number(bw) : 75;
+  if (!(excessKcal > 0)) return [];
+  return BURN_ACTIVITIES.map((a) => {
+    const minutes = Math.max(5, Math.ceil(((excessKcal / (a.met * kg)) * 60) / 5) * 5); // arrondi aux 5 min
+    return { ...a, minutes, kcal: Math.round(a.met * kg * (minutes / 60)) };
+  });
+}
+
+/* Petits en-cas pour combler un manque, en portions réalistes. */
+const SNACKS = [["skyr", 150], ["fromage_blanc0", 200], ["whey", 30], ["oeuf", 110], ["barre_proteinee", 60], ["banane", 120], ["amandes", 25],
+  ["pain_complet", 70], ["beurre_cacahuete", 20], ["avoine", 50], ["cottage", 150], ["thon", 105], ["jambon", 80], ["pomme", 150], ["dattes", 40], ["lait_demi", 250]];
+export function snackSuggestions(rem, targets, limit = 4) {
+  if (!(rem.kcal > 80)) return [];
+  const byId = Object.fromEntries(FOODS.map((f) => [f.id, f]));
+  const need = { p: Math.max(0, rem.p) / (targets.protein || 1), c: Math.max(0, rem.c) / (targets.carbs || 1), f: Math.max(0, rem.f) / (targets.fat || 1) };
+  return SNACKS.map(([id, g]) => {
+    const food = byId[id]; if (!food) return null;
+    const v = nutrientsFor(food, g);
+    if (v.kcal > rem.kcal * 1.1) return null; // ne fait pas déborder la journée
+    // Comble en priorité le macro qui manque le plus, pénalise ce qui dépasse déjà.
+    const fill = (m, t, key) => (need[key] > 0 ? Math.min(v[m], Math.max(0, rem[m])) / (t || 1) * (1 + need[key]) : -v[m] / (t || 1));
+    const score = fill("p", targets.protein, "p") * 1.3 + fill("c", targets.carbs, "c") + fill("f", targets.fat, "f");
+    return { food, grams: g, ...v, score };
+  }).filter(Boolean).sort((a, b) => b.score - a.score).slice(0, limit);
+}
+
+/* Série jour par jour pour le graphique de suivi (jours sans saisie : logged = false). */
+export function dailySeries(log, days, today = dayKey()) {
+  const out = [];
+  for (let i = days - 1; i >= 0; i--) {
+    const day = shiftDay(today, -i);
+    const list = entriesOf(log, day);
+    out.push({ day, logged: list.length > 0, ...sumEntries(list) });
+  }
+  return out;
+}
+
+/* Contrôle mensuel des infos (poids, etc.) : à demander si jamais fait ou plus vieux que 30 jours. */
+export const CHECK_EVERY_DAYS = 30;
+export function needsProfileCheck(profile, now = Date.now()) {
+  const t = Number(profile?.nutritionCheckAt) || 0;
+  return now - t > CHECK_EVERY_DAYS * 864e5;
+}

@@ -11,6 +11,7 @@ import { bestPerfOf, fmt1RM, rankTop, scoreToRatio, setPerf, setValid, uid } fro
 import { isPlainObj, safeDataImg, safeYtId, sanitizeJson } from "./lib/security.js";
 import { K, store } from "./lib/storage.js";
 import { pruneLog } from "./data/foods.js";
+import { Nutrition } from "./screens/Nutrition.jsx";
 import { getSupabase } from "./lib/supabase.js";
 import { _wiping, bundleHasData, cloudSync, getLocalOwner, getLocalTs, mergeBundles, readLocalBundle, setLocalOwner, setLocalTs, wipeLocalData, writeLocalBundle } from "./lib/sync.js";
 import { AnomalyModal, computeAllAnomalies, computeStagnation, getSW, sessionAnomalies } from "./lib/training.jsx";
@@ -719,6 +720,8 @@ function AppMain() {
         {tab === "exos" && <ExosHub sub={exosSub} setSub={setExosSub} onOpen={setExoDetail}
           exoProps={{ lifts, prs, bw, exoCount, exPhotos, onSetPhoto: setExPhoto, tierFilter: exoTierFilter, setTierFilter: setExoTierFilter, exVariants }}
           bestProps={{ lifts, bw, muscleScores, exStats, history }} />}
+        {tab === "nutrition" && <Nutrition profile={profile} setProfile={setProfile} foodLog={foodLog} setFoodLog={setFoodLog}
+          myFoods={myFoods} setMyFoods={setMyFoods} cardio={cardio} onAddCardio={addCardio} />}
         {tab === "amis" && <FriendsHub account={account} profile={profile} setProfile={setProfile} myStats={myStats} flash={flash} goTo={goTo}
           sub={amisSub} setSub={setAmisSub} onCounts={setSocialCount} />}
         {tab === "journal" && <Journal sub={journalSub} setSub={setJournalSub} history={history} cardio={cardio} bw={bw} profile={profile}
@@ -726,7 +729,6 @@ function AppMain() {
           focusSessionId={focusSessionId} onFocusHandled={() => setFocusSessionId(null)}
           dataTabProps={{ onClearHistory: () => setHistory([]), onDeleteSession: deleteSession, onUpdateSession: updateSession, onAnomalyOk: confirmAnomaly }} />}
         {tab === "profil" && <ProfilHub sub={profilSub} setSub={setProfilSub} profile={profile} setProfile={setProfile}
-          foodLog={foodLog} setFoodLog={setFoodLog} myFoods={myFoods} setMyFoods={setMyFoods}
           muscleScores={muscleScores} bw={bw} overall={overall} levelInfo={levelInfo} flash={flash} history={history} prs={prs} lifts={lifts}
           account={account} setAccount={setAccount} onResetOnboarding={() => { setOnboarded(false); }}
           dataTabProps={{ profile, routines, lifts, prs, history, cardio, xp: xpRaw, onImportBackup: importBackup, onImportHevy: importHevy, onImportRoutine: importRoutine, flash,
