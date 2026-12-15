@@ -1,3 +1,5 @@
+import vikImg from "../../vik le gros bg.png";
+
 /* ------------------ JOURNAL ALIMENTAIRE (ce que j'ai mangé) ------------------
    Saisie des aliments par repas, totaux du jour et ce qu'il reste à manger
    par rapport aux cibles calculées dans Nutrition (computeMacros). */
@@ -207,7 +209,7 @@ export function FoodLog({ macros, foodLog, setFoodLog, myFoods, setMyFoods }) {
         <img src="/vik-le-gros-bg.png" alt="Vik" style={{ width: "100%", maxWidth: 360, borderRadius: 16, objectFit: "cover" }} />
       </div>
 
-      
+
       <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0,1fr))", textAlign: "center", marginTop: 14 }}>
         <div><div style={{ fontWeight: 800, fontSize: 20 }}>{totals.kcal}</div><div style={{ fontSize: 11, opacity: 0.55 }}>mangées</div></div>
         <div><div style={{ fontWeight: 800, fontSize: 26, color: left.kcal < 0 ? "#ff6b6b" : COLORS.kcal }}>{Math.abs(left.kcal)}</div><div style={{ fontSize: 11, opacity: 0.55 }}>{left.kcal < 0 ? "kcal en trop" : "kcal restantes"}</div></div>
