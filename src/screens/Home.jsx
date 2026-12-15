@@ -288,7 +288,7 @@ export function Journal({ sub, setSub, history, cardio, bw, profile, lifts, prs,
 }
 
 /* ------------------------------ PROFIL ------------------------------- */
-export function ProfilHub({ sub, setSub, profile, setProfile, muscleScores, bw, overall, levelInfo, history, prs, lifts, dataTabProps, onResetOnboarding, account, setAccount, flash }) {
+export function ProfilHub({ sub, setSub, profile, setProfile, muscleScores, bw, overall, levelInfo, history, prs, lifts, dataTabProps, onResetOnboarding, account, setAccount, flash, foodLog, setFoodLog, myFoods, setMyFoods }) {
   const rk = rankProgress(overall);
   const picRef = React.useRef(null);
   const [picBusy, setPicBusy] = useState(false);
@@ -335,7 +335,7 @@ export function ProfilHub({ sub, setSub, profile, setProfile, muscleScores, bw, 
       </>}
       {sub === "badges" && <StreakBadges history={history} levelInfo={levelInfo} prs={prs} lifts={lifts} bw={bw} />}
       {sub === "mesures" && <Measures profile={profile} setProfile={setProfile} flash={flash} />}
-      {sub === "nutrition" && <Nutrition profile={profile} setProfile={setProfile} />}
+      {sub === "nutrition" && <Nutrition profile={profile} setProfile={setProfile} foodLog={foodLog} setFoodLog={setFoodLog} myFoods={myFoods} setMyFoods={setMyFoods} />}
       {sub === "parametres" && <Settings profile={profile} setProfile={setProfile} dataTabProps={dataTabProps} onResetOnboarding={onResetOnboarding} account={account} setAccount={setAccount} />}
     </div>
   );

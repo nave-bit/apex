@@ -2,9 +2,10 @@
 import { useState } from "react";
 import { GOALS, MEAL_TIPS, NUTRITION_PLANS, buildMeals, computeMacros } from "../data/nutrition.js";
 import { S } from "../styles.js";
+import { FoodLog } from "./FoodLog.jsx";
 
 /* --------------------------- NUTRITION -------------------------------- */
-export function Nutrition({ profile, setProfile }) {
+export function Nutrition({ profile, setProfile, foodLog = [], setFoodLog, myFoods = [], setMyFoods }) {
   const bw = Number(profile.bodyweight) || 75;
   const macros = computeMacros(bw, profile.goal);
   const meals = buildMeals(macros);
@@ -13,28 +14,13 @@ export function Nutrition({ profile, setProfile }) {
   const [openMeal, setOpenMeal] = useState(null);
   const plans = NUTRITION_PLANS[profile.goal] || NUTRITION_PLANS.maintien;
   const plan = plans[Math.min(planIdx, plans.length - 1)];
-  const bars = [
-    { label: "Protéines", g: macros.protein, kcal: macros.protein * 4, color: "#e0245e" },
-    { label: "Glucides", g: macros.carbs, kcal: macros.carbs * 4, color: "#27a3a3" },
-    { label: "Lipides", g: macros.fat, kcal: macros.fat * 9, color: "#c9a227" },
-  ];
-  const totalK = bars.reduce((a, m) => a + m.kcal, 0) || 1;
   return (
     <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 16 }}>
       <section style={S.card}><div style={S.miniLabel}>Mon objectif</div>
         <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
           {Object.entries(GOALS).map(([k, v]) => <button key={k} onClick={() => { setProfile({ ...profile, goal: k }); setPlanIdx(0); }} style={{ ...S.goalBtn, ...((GOALS[profile.goal] ? profile.goal : "maintien") === k ? S.goalBtnActive : {}) }}>{v.label}</button>)}
         </div></section>
-      <section style={S.card}>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-          <div style={S.cardTitle}>Cibles journalières</div>
-          <div style={{ fontSize: 26, fontWeight: 800, color: "#ff5c8a" }}>{macros.kcal} <span style={{ fontSize: 14, opacity: 0.6, fontWeight: 600 }}>kcal</span></div>
-        </div>
-        <div style={{ display: "flex", height: 12, borderRadius: 99, overflow: "hidden", marginTop: 14 }}>{bars.map((m) => <div key={m.label} style={{ width: `${(m.kcal / totalK) * 100}%`, background: m.color }} />)}</div>
-        <div style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) minmax(0,1fr) minmax(0,1fr)", gap: 10, marginTop: 14 }}>
-          {bars.map((m) => <div key={m.label} style={{ textAlign: "center" }}><div style={{ width: 10, height: 10, borderRadius: 3, background: m.color, margin: "0 auto 4px" }} /><div style={{ fontWeight: 800, fontSize: 18 }}>{m.g}g</div><div style={{ fontSize: 11, opacity: 0.55 }}>{m.label}</div></div>)}
-        </div>
-      </section>
+      {setFoodLog && <FoodLog macros={macros} foodLog={foodLog} setFoodLog={setFoodLog} myFoods={myFoods} setMyFoods={setMyFoods} />}
       <section style={S.card}><div style={S.cardTitle}>Conseils {goalLabel.toLowerCase()}</div><ul style={S.tipList}>{(MEAL_TIPS[profile.goal] || MEAL_TIPS.maintien).map((t, i) => <li key={i} style={S.tipItem}>{t}</li>)}</ul></section>
 
       <section style={S.card}>

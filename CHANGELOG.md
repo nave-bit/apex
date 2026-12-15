@@ -3,6 +3,19 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Les versions suivent
 [SemVer](https://semver.org/lang/fr/) : MAJEUR.MINEUR.CORRECTIF.
 
+## [Non publié]
+
+### Ajouté
+- **Journal alimentaire** (Profil → Nutrition) : on note ce qu'on a mangé, repas par repas
+  (petit-déjeuner, déjeuner, collation, dîner), et l'appli affiche les calories, protéines, glucides
+  et lipides de la journée, avec **ce qu'il reste** par rapport à l'objectif (ou le dépassement).
+  - Base de 118 aliments courants (valeurs pour 100 g, portions types), recherche sans accents.
+  - Aliments perso créés à partir de l'étiquette, aliments récents, quantité modifiable, suppression.
+  - Navigation entre les jours et « Reprendre les repas de la veille ».
+  - Synchronisé avec le compte (`apex_food`, `apex_myfoods`) : fusion entre appareils, les suppressions
+    ne réapparaissent pas. Le journal garde environ un an d'historique.
+- 6 tests automatisés pour cette fonctionnalité.
+
 ## [1.3.0] — 2026-12-08
 
 ### Ajouté

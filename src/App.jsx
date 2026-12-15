@@ -10,6 +10,7 @@ import { hasConsent } from "./lib/consent.js";
 import { bestPerfOf, fmt1RM, rankTop, scoreToRatio, setPerf, setValid, uid } from "./lib/helpers.jsx";
 import { isPlainObj, safeDataImg, safeYtId, sanitizeJson } from "./lib/security.js";
 import { K, store } from "./lib/storage.js";
+import { pruneLog } from "./data/foods.js";
 import { getSupabase } from "./lib/supabase.js";
 import { _wiping, bundleHasData, cloudSync, getLocalOwner, getLocalTs, mergeBundles, readLocalBundle, setLocalOwner, setLocalTs, wipeLocalData, writeLocalBundle } from "./lib/sync.js";
 import { AnomalyModal, computeAllAnomalies, computeStagnation, getSW, sessionAnomalies } from "./lib/training.jsx";
@@ -129,6 +130,9 @@ function AppMain() {
   const [pendingStart, setPendingStart] = useState(null); // routine en attente du choix de salle
   // Objectifs datés : [{ id, exKey, weight, reps, deadline, startPerf, createdAt }]
   const [goals, setGoals] = useState(() => store.get(K.goals, []));
+  // Journal alimentaire (entrées par jour) et aliments créés par l'utilisateur
+  const [foodLog, setFoodLog] = useState(() => { const v = store.get(K.food, []); return Array.isArray(v) ? pruneLog(v) : []; });
+  const [myFoods, setMyFoods] = useState(() => { const v = store.get(K.myfoods, []); return Array.isArray(v) ? v : []; });
   useEffect(() => store.set(K.goals, goals), [goals]);
   const [focusSessionId, setFocusSessionId] = useState(null);
   const goToSession = (id) => { setExoDetail(null); setFocusSessionId(id); setJournalSub("historique"); setTab("journal"); };
@@ -179,6 +183,8 @@ function AppMain() {
   useEffect(() => store.set(K.exvids, exVids), [exVids]);
   useEffect(() => store.set(K.gyms, gyms), [gyms]);
   useEffect(() => store.set(K.lifetime, lifetimePeak), [lifetimePeak]);
+  useEffect(() => store.set(K.food, foodLog), [foodLog]);
+  useEffect(() => store.set(K.myfoods, myFoods), [myFoods]);
   useEffect(() => { store.set("apex_live", live); }, [live]);
 
   // Demande au navigateur de CONSERVER les données du site (évite l'effacement automatique,
@@ -265,7 +271,7 @@ function AppMain() {
       if (client) cloudSync.push(client, account.id);
     }, 1200);
     return () => clearTimeout(t);
-  }, [account?.id, profile, lifts, prs, routines, history, cardio, xpRaw, onboarded, gyms, lifetimePeak, goals]);
+  }, [account?.id, profile, lifts, prs, routines, history, cardio, xpRaw, onboarded, gyms, lifetimePeak, goals, foodLog, myFoods]);
 
   // Mode hors-ligne : enregistre le service worker dès le démarrage (met l'appli en cache).
   useEffect(() => { getSW(); }, []);
@@ -720,6 +726,7 @@ function AppMain() {
           focusSessionId={focusSessionId} onFocusHandled={() => setFocusSessionId(null)}
           dataTabProps={{ onClearHistory: () => setHistory([]), onDeleteSession: deleteSession, onUpdateSession: updateSession, onAnomalyOk: confirmAnomaly }} />}
         {tab === "profil" && <ProfilHub sub={profilSub} setSub={setProfilSub} profile={profile} setProfile={setProfile}
+          foodLog={foodLog} setFoodLog={setFoodLog} myFoods={myFoods} setMyFoods={setMyFoods}
           muscleScores={muscleScores} bw={bw} overall={overall} levelInfo={levelInfo} flash={flash} history={history} prs={prs} lifts={lifts}
           account={account} setAccount={setAccount} onResetOnboarding={() => { setOnboarded(false); }}
           dataTabProps={{ profile, routines, lifts, prs, history, cardio, xp: xpRaw, onImportBackup: importBackup, onImportHevy: importHevy, onImportRoutine: importRoutine, flash,
